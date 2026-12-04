@@ -46,6 +46,10 @@ const struct VBDeploymentInfo VersionBitsDeploymentInfo[Consensus::MAX_VERSION_B
     {
         /*.name =*/ "pq_assets",
         /*.gbt_force =*/ true,
+    },
+    {
+        /*.name =*/ "mineable_assets",
+        /*.gbt_force =*/ true,
     }
 };
 

@@ -337,6 +337,10 @@ public:
     bool VerifyNewUniqueAsset(std::string& strError) const;
     bool VerifyNewUniqueAsset(std::string& strError, bool fTransferScriptsSizeDeployed) const;
     bool IsReissueAsset() const;
+    bool IsIssueMineableAsset() const;
+    bool IsReissueMineableAsset() const;
+    bool VerifyIssueMineable(std::string& strError) const;
+    bool VerifyReissueMineable(std::string& strError) const;
     bool VerifyReissueAsset(std::string& strError) const;
     bool VerifyReissueAsset(std::string& strError, bool fTransferScriptsSizeDeployed) const;
     bool IsNewMsgChannelAsset() const;

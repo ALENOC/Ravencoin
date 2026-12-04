@@ -111,6 +111,7 @@ BASE_SCRIPTS= [
     'mempool_limit.py',
     'feature_assets.py',
     'wallet_asset_multiwallet.py',
+    'feature_mineable_assets.py',
     'feature_messaging.py',
     'wallet_messaging_multiwallet.py',
     'feature_assets_reorg.py',

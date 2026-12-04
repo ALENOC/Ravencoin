@@ -57,6 +57,7 @@ class CBlock;
 struct ChainTxData;
 
 class CAssetsDB;
+class CMineableAssetsDB;
 class CAssets;
 class CSnapshotRequestDB;
 
@@ -548,6 +549,9 @@ bool BackfillMyRestrictedIndex(const CChainParams& chainparams);
 
 /** Global variable that points to the active restricted asset database (protected by cs_main) */
 extern CRestrictedDB *prestricteddb;
+extern CMineableAssetsDB *pmineabledb;
+
+bool IsMineableAssetsDeployed();
 
 /** Global variable that points to the asset verifier LRU Cache (protected by cs_main) */
 extern CLRUCache<std::string, CNullAssetTxVerifierString> *passetsVerifierCache;
@@ -631,6 +635,11 @@ bool IsTransferOverflowCheckDeployed();
 // Only used by test framework
 void SetEnforcedValues(bool value);
 void SetEnforcedCoinbase(bool value);
+void SetTransferOverflow(bool value);
+void SetTransferScriptsSizeActive(bool value);
+void SetMineableAssetsActive(bool value);
+void SetAssetsActive(bool value);
+void SetRip5AssetsActive(bool value);
 
 bool IsRip5Active();
 
