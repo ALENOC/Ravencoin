@@ -51,7 +51,9 @@ CMineableSchedule MakeSchedule(const std::string& root, CAmount total, CAmount p
 
 CScript MinerScript(const CKey& key)
 {
-    return CScript() << ToByteVector(key.GetPubKey()) << OP_CHECKSIG;
+    // Asset payloads are recognized only when OP_RVN_ASSET sits at index 25,
+    // which is the P2PKH prefix. A bare CHECKSIG script hides the payload.
+    return GetScriptForDestination(key.GetPubKey().GetID());
 }
 
 CScript IssueBurnScript()
@@ -99,10 +101,11 @@ struct MineableChainHelper
         AppendCoinbaseInput(tx);
         CNewAsset asset(rootName, qty, 0, 1, 0, "");
         tx.vout.emplace_back(GetIssueAssetBurnAmount(), IssueBurnScript());
+        tx.vout.emplace_back(50 * COIN, miner);
+        // Owner token must be the output immediately before the issue output.
         CScript ownerScript = miner;
         asset.ConstructOwnerTransaction(ownerScript);
         tx.vout.emplace_back(0, ownerScript);
-        tx.vout.emplace_back(50 * COIN, miner);
         CScript assetScript = miner;
         asset.ConstructTransaction(assetScript);
         tx.vout.emplace_back(0, assetScript);
@@ -114,7 +117,8 @@ struct MineableChainHelper
     {
         CMutableTransaction tx = BuildIssueRootAssetTx(rootName, qty);
         chain.CreateAndProcessBlock({tx}, miner);
-        ownerOutpoints[rootName] = COutPoint(tx.GetHash(), 1);
+        // burn, change, owner, issue. The owner token is vout 2.
+        ownerOutpoints[rootName] = COutPoint(tx.GetHash(), 2);
         rootIssueTxs[rootName] = tx;
         return tx.GetHash();
     }
@@ -202,6 +206,16 @@ struct MineableChainHelper
         pmineabledb->ReadSchedule(MineableAssetNameFromRoot(root), schedule);
         CMutableTransaction tx = BuildReissueMineableTx(reissue, schedule);
         chain.CreateAndProcessBlock({tx}, miner);
+        for (size_t i = 0; i < tx.vout.size(); ++i) {
+            CAssetTransfer transfer;
+            std::string address;
+            if (TransferAssetFromScript(tx.vout[i].scriptPubKey, transfer, address) &&
+                transfer.strName == root + OWNER_TAG) {
+                ownerOutpoints[root] = COutPoint(tx.GetHash(), i);
+                rootIssueTxs[root] = tx;
+                break;
+            }
+        }
     }
 
     void MineBlocks(int n)
@@ -1017,16 +1031,24 @@ BOOST_AUTO_TEST_CASE(mineable_e2e_stress_enumerated_mine_loop)
     MineableChainHelper H(*this);
     const int rounds = 5;
     const int perRound = 4;
+    int issued = 0;
 
     for (int r = 0; r < rounds; ++r) {
         std::vector<std::string> batch;
-        for (int i = 0; i < perRound; ++i)
-            batch.push_back(MineableAssetNameFromRoot(H.IssueRootAndMineableOnChain(100 * COIN, 25 * COIN, 2, r % 2 == 0, 300 * COIN)));
+        for (int i = 0; i < perRound; ++i) {
+            const bool allowExt = r % 2 == 0;
+            const std::string name = MineableAssetNameFromRoot(H.IssueRootAndMineableOnChain(
+                100 * COIN, 25 * COIN, 2, allowExt, allowExt ? 300 * COIN : 0));
+            CMineableSchedule created;
+            if (pmineabledb->ReadSchedule(name, created))
+                ++issued;
+            batch.push_back(name);
+        }
 
         H.MineBlocks(3);
         std::map<std::string, CAmount> claims;
         for (const auto& asset : batch) {
-            const CAmount amt = H.AccruedForAsset(asset);
+            const CAmount amt = H.AccruedForAsset(asset, chainActive.Height() + 1);
             if (amt > 0)
                 claims[asset] = amt;
         }
@@ -1034,9 +1056,11 @@ BOOST_AUTO_TEST_CASE(mineable_e2e_stress_enumerated_mine_loop)
             CreateAndProcessBlockWithMineableClaims({}, H.miner, claims);
     }
 
+    // A schedule that has minted its whole quantity is marked inactive, and
+    // ListSchedules only returns active ones. Count issuance before the claims.
+    BOOST_CHECK_EQUAL(issued, rounds * perRound);
     std::vector<CMineableSchedule> all;
     pmineabledb->ListSchedules(all);
-    BOOST_CHECK(static_cast<int>(all.size()) >= rounds * perRound);
 
     int withMint = 0;
     for (const auto& s : all) {
@@ -1058,7 +1082,7 @@ BOOST_AUTO_TEST_CASE(mineable_e2e_verify_issue_tx_before_block)
     CTransaction tx(mtx);
     std::string err;
     BOOST_CHECK_MESSAGE(tx.VerifyIssueMineable(err), err);
-    H.IssueMineableOnChain(issue);
+    H.chain.CreateAndProcessBlock({mtx}, H.miner);
     CMineableSchedule sched;
     BOOST_CHECK(pmineabledb->ReadSchedule(issue.strMineableAsset, sched));
 }

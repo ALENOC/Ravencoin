@@ -328,6 +328,9 @@ bool CheckTransaction(const CTransaction& tx, CValidationState &state, bool fChe
                         return state.DoS(0, false, REJECT_INVALID, "bad-mempool-txns-asset-reissued-amount-isn't-zero");
                     }
                 }
+            } else if (nType == TX_ISSUE_MINEABLE || nType == TX_REISSUE_MINEABLE) {
+                if (txout.nValue != 0)
+                    return state.DoS(100, false, REJECT_INVALID, "bad-txns-mineable-amount-isn't-zero");
             } else {
                 return state.DoS(0, false, REJECT_INVALID, "bad-asset-type-not-any-of-the-main-three");
             }

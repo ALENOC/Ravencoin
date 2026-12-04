@@ -357,6 +357,9 @@ bool ContextualCheckReissueMineableSchedule(CAssetsCache* assetCache, CMineableA
 
     if (assetCache && !address.empty()) {
         const std::string ownerName = schedule.strRootAsset + OWNER_TAG;
+        // ConnectBlock hands this a fresh cache. The owner balance from the
+        // issue block lives on the flushed tip cache, so load it before reading.
+        GetBestAssetAddressAmount(*assetCache, ownerName, address);
         const auto key = std::make_pair(ownerName, address);
         if (!assetCache->mapAssetsAddressAmount.count(key) ||
             assetCache->mapAssetsAddressAmount.at(key) < OWNER_ASSET_AMOUNT) {

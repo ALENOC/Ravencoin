@@ -49,14 +49,14 @@ CMutableTransaction MakeValidReissueTx(const std::string& root, const CScript& d
     CMutableTransaction tx;
     tx.vout.emplace_back(GetReissueAssetBurnAmount(), GetScriptForDestination(
         DecodeDestination(GetParams().ReissueAssetBurnAddress())));
-    CReissueAsset reissue(root, COIN, 0, 0, "");
-    CScript reissueScript = dest;
-    reissue.ConstructTransaction(reissueScript);
-    tx.vout.emplace_back(0, reissueScript);
     CAssetTransfer ownerReturn(root + OWNER_TAG, OWNER_ASSET_AMOUNT);
     CScript ownerScript = dest;
     ownerReturn.ConstructTransaction(ownerScript);
     tx.vout.emplace_back(0, ownerScript);
+    CReissueAsset reissue(root, COIN, 0, 0, "");
+    CScript reissueScript = dest;
+    reissue.ConstructTransaction(reissueScript);
+    tx.vout.emplace_back(0, reissueScript);
     return tx;
 }
 
@@ -181,6 +181,9 @@ BOOST_AUTO_TEST_CASE(verify_all_issue_types)
     CScript poScript = dest;
     parentOwner.ConstructTransaction(poScript);
     sub.vout.emplace_back(0, poScript);
+    CScript ownerScript = dest;
+    subAsset.ConstructOwnerTransaction(ownerScript);
+    sub.vout.emplace_back(0, ownerScript);
     CScript saScript = dest;
     subAsset.ConstructTransaction(saScript);
     sub.vout.emplace_back(0, saScript);
@@ -291,36 +294,42 @@ BOOST_AUTO_TEST_CASE(cache_reissue_roundtrip)
 BOOST_AUTO_TEST_CASE(cache_restricted_qualifier_freeze_ops)
 {
     ActivateAllAssetFeaturesForTest();
-    CAssetsCache cache;
+    // Verify* reads the chain tip cache. A private cache is invisible to that
+    // lookup, and the on-chain flag is only 0 or 1.
+    CAssetsCache& cache = *passets;
     const std::string restricted = "$RESTEST";
     const std::string address = GetParams().GlobalBurnAddress();
     const std::string qual = "#VIP";
 
-    CNewAsset asset(restricted.substr(1), 100 * COIN, 0, 1, 0, "");
     cache.AddNewAsset(CNewAsset(restricted, 100 * COIN, 0, 0, 0, ""), address, 1, uint256());
     cache.AddRestrictedVerifier(restricted, "true");
 
     CNullAssetTxData addTag(qual, (int)QualifierType::ADD_QUALIFIER);
     std::string err;
-    BOOST_CHECK(VerifyQualifierChange(cache, addTag, address, err));
-    BOOST_CHECK(cache.AddQualifierAddress(restricted, address, QualifierType::ADD_QUALIFIER));
+    BOOST_CHECK_MESSAGE(VerifyQualifierChange(cache, addTag, address, err), err);
+    BOOST_CHECK(cache.AddQualifierAddress(qual, address, QualifierType::ADD_QUALIFIER));
+    BOOST_CHECK(cache.CheckForAddressQualifier(qual, address, true));
 
     CNullAssetTxData freeze(restricted, (int)RestrictedType::FREEZE_ADDRESS);
-    BOOST_CHECK(VerifyRestrictedAddressChange(cache, freeze, address, err));
+    BOOST_CHECK_MESSAGE(VerifyRestrictedAddressChange(cache, freeze, address, err), err);
     BOOST_CHECK(cache.AddRestrictedAddress(restricted, address, RestrictedType::FREEZE_ADDRESS));
+    BOOST_CHECK(cache.CheckForAddressRestriction(restricted, address, true));
 
-    CNullAssetTxData globalFreeze(restricted, (int)RestrictedType::GLOBAL_FREEZE);
-    BOOST_CHECK(VerifyGlobalRestrictedChange(cache, globalFreeze, err));
+    CNullAssetTxData globalFreeze(restricted, 1);
+    BOOST_CHECK_MESSAGE(VerifyGlobalRestrictedChange(cache, globalFreeze, err), err);
     BOOST_CHECK(cache.AddGlobalRestricted(restricted, RestrictedType::GLOBAL_FREEZE));
+    BOOST_CHECK(cache.CheckForGlobalRestriction(restricted, true));
 
     CNullAssetTxData unfreeze(restricted, (int)RestrictedType::UNFREEZE_ADDRESS);
-    BOOST_CHECK(VerifyRestrictedAddressChange(cache, unfreeze, address, err));
+    BOOST_CHECK_MESSAGE(VerifyRestrictedAddressChange(cache, unfreeze, address, err), err);
+    BOOST_CHECK(cache.AddRestrictedAddress(restricted, address, RestrictedType::UNFREEZE_ADDRESS));
 
     CNullAssetTxData removeTag(qual, (int)QualifierType::REMOVE_QUALIFIER);
-    BOOST_CHECK(VerifyQualifierChange(cache, removeTag, address, err));
+    BOOST_CHECK_MESSAGE(VerifyQualifierChange(cache, removeTag, address, err), err);
+    BOOST_CHECK(cache.AddQualifierAddress(qual, address, QualifierType::REMOVE_QUALIFIER));
 
-    CNullAssetTxData globalUnfreeze(restricted, (int)RestrictedType::GLOBAL_UNFREEZE);
-    BOOST_CHECK(VerifyGlobalRestrictedChange(cache, globalUnfreeze, err));
+    CNullAssetTxData globalUnfreeze(restricted, 0);
+    BOOST_CHECK_MESSAGE(VerifyGlobalRestrictedChange(cache, globalUnfreeze, err), err);
 }
 
 BOOST_AUTO_TEST_CASE(contextual_transfer_and_reissue_checks)
@@ -366,7 +375,7 @@ BOOST_AUTO_TEST_CASE(check_tx_assets_transfer_balance)
     BOOST_CHECK(Consensus::CheckTxAssets(spend, state, coins, passets, false, vReissue, true));
 
     spend.vout[0].nValue = 1;
-    CScript badScript = script;
+    CScript badScript = GetScriptForDestination(DecodeDestination(GetParams().GlobalBurnAddress()));
     CAssetTransfer badXfer("BALTEST", 500 * COIN);
     badXfer.ConstructTransaction(badScript);
     spend.vout[0].scriptPubKey = badScript;
@@ -402,8 +411,8 @@ BOOST_AUTO_TEST_CASE(chain_issue_root_sub_unique_qualifier_restricted_msg_mineab
     BOOST_CHECK(CTransaction(qualTx).VerifyNewQualfierAsset(err));
     H.SubmitBlock(qualTx);
 
-    CMutableTransaction subQualTx = H.BuildIssueSubQualifierTx(qualName, qualName + "/SUBQ");
-    BOOST_CHECK(CTransaction(subQualTx).VerifyNewQualfierAsset(err));
+    CMutableTransaction subQualTx = H.BuildIssueSubQualifierTx(qualName, qualName + "/#SUBQ");
+    BOOST_CHECK_MESSAGE(CTransaction(subQualTx).VerifyNewQualfierAsset(err), err);
     H.SubmitBlock(subQualTx);
 
     CMutableTransaction restTx = H.BuildIssueRestrictedTx(root, "$" + root);
@@ -568,7 +577,7 @@ BOOST_AUTO_TEST_CASE(stress_multi_type_regression_loop)
 BOOST_AUTO_TEST_CASE(stress_restricted_lifecycle_cache)
 {
     ActivateAllAssetFeaturesForTest();
-    CAssetsCache cache;
+    CAssetsCache& cache = *passets;
     const std::string restricted = "$STRESSREST";
     const std::string addr = GetParams().GlobalBurnAddress();
 
@@ -579,26 +588,28 @@ BOOST_AUTO_TEST_CASE(stress_restricted_lifecycle_cache)
         const std::string qual = "#TAG" + std::to_string(i);
         CNullAssetTxData add(qual, (int)QualifierType::ADD_QUALIFIER);
         std::string err;
-        BOOST_CHECK(VerifyQualifierChange(cache, add, addr, err));
-        cache.AddQualifierAddress(restricted, addr, QualifierType::ADD_QUALIFIER);
+        BOOST_CHECK_MESSAGE(VerifyQualifierChange(cache, add, addr, err), err);
+        cache.AddQualifierAddress(qual, addr, QualifierType::ADD_QUALIFIER);
 
         CNullAssetTxData freeze(restricted, (int)RestrictedType::FREEZE_ADDRESS);
-        BOOST_CHECK(VerifyRestrictedAddressChange(cache, freeze, addr, err));
+        BOOST_CHECK_MESSAGE(VerifyRestrictedAddressChange(cache, freeze, addr, err), err);
         cache.AddRestrictedAddress(restricted, addr, RestrictedType::FREEZE_ADDRESS);
 
         CNullAssetTxData unfreeze(restricted, (int)RestrictedType::UNFREEZE_ADDRESS);
-        BOOST_CHECK(VerifyRestrictedAddressChange(cache, unfreeze, addr, err));
+        BOOST_CHECK_MESSAGE(VerifyRestrictedAddressChange(cache, unfreeze, addr, err), err);
+        cache.AddRestrictedAddress(restricted, addr, RestrictedType::UNFREEZE_ADDRESS);
 
         CNullAssetTxData remove(qual, (int)QualifierType::REMOVE_QUALIFIER);
-        BOOST_CHECK(VerifyQualifierChange(cache, remove, addr, err));
+        BOOST_CHECK_MESSAGE(VerifyQualifierChange(cache, remove, addr, err), err);
+        cache.AddQualifierAddress(qual, addr, QualifierType::REMOVE_QUALIFIER);
     }
 
-    CNullAssetTxData gFreeze(restricted, (int)RestrictedType::GLOBAL_FREEZE);
+    CNullAssetTxData gFreeze(restricted, 1);
     std::string err;
-    BOOST_CHECK(VerifyGlobalRestrictedChange(cache, gFreeze, err));
+    BOOST_CHECK_MESSAGE(VerifyGlobalRestrictedChange(cache, gFreeze, err), err);
     cache.AddGlobalRestricted(restricted, RestrictedType::GLOBAL_FREEZE);
-    CNullAssetTxData gUnfreeze(restricted, (int)RestrictedType::GLOBAL_UNFREEZE);
-    BOOST_CHECK(VerifyGlobalRestrictedChange(cache, gUnfreeze, err));
+    CNullAssetTxData gUnfreeze(restricted, 0);
+    BOOST_CHECK_MESSAGE(VerifyGlobalRestrictedChange(cache, gUnfreeze, err), err);
 }
 
 BOOST_AUTO_TEST_CASE(stress_verify_matrix_all_types_not_broken)
