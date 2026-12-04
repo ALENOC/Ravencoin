@@ -379,8 +379,11 @@ void AddCoins(CCoinsViewCache& cache, const CTransaction &tx, int nHeight, uint2
                 }
 
                 CScript script = tx.vout[i].scriptPubKey;
-                if (script.IsNullAsset()) {
-                    if (script.IsNullAssetTxDataScript()) {
+                // Typed tag outputs only change asset state where the block's
+                // parent has P2AH active; DisconnectBlock reads the same flag.
+                const bool fTypedNullAssetData = pAssetContext && pAssetContext->fAssetAuthDeployed;
+                if (script.IsNullAsset(fTypedNullAssetData)) {
+                    if (script.IsNullAssetTxDataScript(fTypedNullAssetData)) {
                         CNullAssetTxData data;
                         std::string address;
                         AssetNullDataFromScript(script, data, address);

@@ -187,6 +187,11 @@ bool CheckTransaction(const CTransaction& tx, CValidationState &state, bool fChe
     bool fContainsNewRestrictedAsset = false;
     bool fContainsRestrictedAssetReissue = false;
     bool fContainsNullAssetVerifierTx = false;
+    // The typed (push21) null asset data form is opaque to Core 4.8.x. Only
+    // interpret it where P2AH is active for the candidate block. Context-free
+    // block checks never interpret it; ContextualCheckBlock repeats the check.
+    const bool fTypedNullAssetData = !fContextFreeBlockCheck &&
+        (pAssetContext ? pAssetContext->fAssetAuthDeployed : AreAssetAuthDeployed());
     int nCountAddTagOuts = 0;
     for (const auto& txout : tx.vout)
     {
@@ -199,13 +204,16 @@ bool CheckTransaction(const CTransaction& tx, CValidationState &state, bool fChe
             return state.DoS(100, false, REJECT_INVALID, "bad-txns-txouttotal-toolarge");
 
         /** RVN START */
-        // Find and handle all new OP_RVN_ASSET null data transactions
-        if (txout.scriptPubKey.IsNullAsset()) {
+        // Find and handle all new OP_RVN_ASSET null data transactions.
+        // Core 4.8.x relays and mines the typed (push21) tag form as an
+        // opaque output, so it is only interpreted where P2AH is active for
+        // the candidate block. Context-free block checks defer it.
+        if (txout.scriptPubKey.IsNullAsset(fTypedNullAssetData)) {
             CNullAssetTxData data;
             std::string address;
             std::string strError = "";
 
-            if (txout.scriptPubKey.IsNullAssetTxDataScript()) {
+            if (txout.scriptPubKey.IsNullAssetTxDataScript(fTypedNullAssetData)) {
                 if (!AssetNullDataFromScript(txout.scriptPubKey, data, address))
                     return state.DoS(100, false, REJECT_INVALID, "bad-txns-null-asset-data-serialization");
 
@@ -399,7 +407,7 @@ bool CheckTransaction(const CTransaction& tx, CValidationState &state, bool fChe
         if (!fContextFreeBlockCheck &&
             (pAssetContext ? pAssetContext->fCoinbaseCheckAssetsDeployed : AreCoinbaseCheckAssetsDeployed())) {
             for (auto vout : tx.vout) {
-                if (vout.scriptPubKey.IsAssetScript() || vout.scriptPubKey.IsNullAsset()) {
+                if (vout.scriptPubKey.IsAssetScript() || vout.scriptPubKey.IsNullAsset(fTypedNullAssetData)) {
                     if (IsMineableAssetsDeployed()) {
                         CAssetTransfer transfer;
                         std::string address;
@@ -846,12 +854,17 @@ bool Consensus::CheckTxAssets(const CTransaction& tx, CValidationState& state, c
             if (fCheckMempool && txout.scriptPubKey.IsAssetAuthScript() && !fAssetAuthDeployed)
                 return state.DoS(0, false, REJECT_NONSTANDARD, "bad-txns-assetauth-not-active", false, "", tx.GetHash());
 
-            if (txout.scriptPubKey.IsNullAsset()) {
+            // Same policy for the typed tag form: blocks keep it as an opaque
+            // output before activation, the mempool does not relay it.
+            if (fCheckMempool && txout.scriptPubKey.IsTypedNullAssetTxDataScript() && !fAssetAuthDeployed)
+                return state.DoS(0, false, REJECT_NONSTANDARD, "bad-txns-null-asset-data-p2ah-before-assetauth-active", false, "", tx.GetHash());
+
+            if (txout.scriptPubKey.IsNullAsset(fAssetAuthDeployed)) {
                 if (!fRestrictedAssetsDeployed)
                     return state.DoS(100, false, REJECT_INVALID,
                                      "bad-tx-null-asset-data-before-restricted-assets-activated");
 
-                if (txout.scriptPubKey.IsNullAssetTxDataScript()) {
+                if (txout.scriptPubKey.IsNullAssetTxDataScript(fAssetAuthDeployed)) {
                     if (!ContextualCheckNullAssetTxOut(txout, assetCache, strError, myNullAssetData, fAssetAuthDeployed))
                         return state.DoS(100, false, REJECT_INVALID, strError, false, "", tx.GetHash());
                 } else if (txout.scriptPubKey.IsNullGlobalRestrictionAssetTxDataScript()) {

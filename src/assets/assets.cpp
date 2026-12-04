@@ -874,7 +874,8 @@ bool ReissueAssetFromScript(const CScript& scriptPubKey, CReissueAsset& reissue,
 
 bool AssetNullDataFromScript(const CScript& scriptPubKey, CNullAssetTxData& assetData, std::string& strAddress)
 {
-    if (!scriptPubKey.IsNullAssetTxDataScript()) {
+    // Decoder only: consensus callers decide whether the typed form is active.
+    if (!scriptPubKey.IsNullAssetTxDataScript(true)) {
         return false;
     }
 

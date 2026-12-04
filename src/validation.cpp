@@ -1071,7 +1071,7 @@ static bool AcceptToMemoryPoolWorker(const CChainParams& chainparams, CTxMemPool
                             }
                         }
                     }
-                } else if (out.scriptPubKey.IsNullAssetTxDataScript()) {
+                } else if (out.scriptPubKey.IsNullAssetTxDataScript(AreAssetAuthDeployed())) {
                     // We need to track all tags that are being adding to address, that live in the mempool
                     // This will allow us to keep the mempool clean, and only allow one tag per address at a time into the mempool
                     CNullAssetTxData addressNullData;
@@ -2059,7 +2059,7 @@ static DisconnectResult DisconnectBlock(const CBlock& block, const CBlockIndex* 
             } else {
                 if(assetContext.fRestrictedAssetsDeployed) {
                     if (assetsCache) {
-                        if (tx.vout[o].scriptPubKey.IsNullAsset()) {
+                        if (tx.vout[o].scriptPubKey.IsNullAsset(assetContext.fAssetAuthDeployed)) {
                             if (tx.vout[o].scriptPubKey.IsNullAssetVerifierTxDataScript()) {
                                 indexOfRestrictedAssetVerifierString = o;
                             } else {
@@ -2238,7 +2238,7 @@ static DisconnectResult DisconnectBlock(const CBlock& block, const CBlockIndex* 
                     for (auto index: vNullAssetTxIndex) {
                         CScript script = tx.vout[index].scriptPubKey;
 
-                        if (script.IsNullAssetTxDataScript()) {
+                        if (script.IsNullAssetTxDataScript(assetContext.fAssetAuthDeployed)) {
                             CNullAssetTxData data;
                             std::string address;
                             if (!AssetNullDataFromScript(script, data, address)) {
@@ -2547,6 +2547,8 @@ static TxAssetDeploymentContext GetTxAssetDeploymentContextLocked(const CBlockIn
     const ThresholdState coinbaseAssetsState = VersionBitsState(pindexPrev, params, Consensus::DEPLOYMENT_COINBASE_ASSETS, versionbitscache);
     const ThresholdState assetsState = VersionBitsState(pindexPrev, params, Consensus::DEPLOYMENT_ASSETS, versionbitscache);
     const ThresholdState rip5State = VersionBitsState(pindexPrev, params, Consensus::DEPLOYMENT_MSG_REST_ASSETS, versionbitscache);
+    const ThresholdState assetAuthState = VersionBitsState(pindexPrev, params, Consensus::DEPLOYMENT_P2AH, versionbitscache);
+    const ThresholdState mineableState = VersionBitsState(pindexPrev, params, Consensus::DEPLOYMENT_MINEABLE_ASSETS, versionbitscache);
     return {
         transferState == THRESHOLD_ACTIVE,
         enforcedValuesState == THRESHOLD_LOCKED_IN || enforcedValuesState == THRESHOLD_ACTIVE,
@@ -2554,6 +2556,8 @@ static TxAssetDeploymentContext GetTxAssetDeploymentContextLocked(const CBlockIn
         assetsState == THRESHOLD_ACTIVE,
         rip5State == THRESHOLD_ACTIVE,
         rip5State == THRESHOLD_ACTIVE,
+        assetAuthState == THRESHOLD_ACTIVE,
+        mineableState == THRESHOLD_ACTIVE,
     };
 }
 
