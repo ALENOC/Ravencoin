@@ -4,6 +4,7 @@
 
 
 #include <assets/assets.h>
+#include <assets/assettypes.h>
 #include <test/test_raven.h>
 #include <boost/test/unit_test.hpp>
 #include <amount.h>
@@ -12,6 +13,7 @@
 #include <consensus/tx_verify.h>
 #include <consensus/validation.h>
 #include <primitives/transaction.h>
+#include <script/standard.h>
 
 BOOST_FIXTURE_TEST_SUITE(null_asset_data_tests, BasicTestingSetup)
 
@@ -91,6 +93,57 @@ BOOST_FIXTURE_TEST_SUITE(null_asset_data_tests, BasicTestingSetup)
 
         BOOST_CHECK(!CheckTransaction(tx, state));
         BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-txns-null-data-asset-name-empty");
+    BOOST_AUTO_TEST_CASE(p2ah_typed_null_data_roundtrip_test)
+    {
+        BOOST_TEST_MESSAGE("Running P2AH typed null-data roundtrip");
+
+        CAssetAuthPreimage preimage(1, {"TAGTEST!"});
+        CAssetAuthID p2ahId(preimage.GetHash());
+        CTxDestination p2ahDest = p2ahId;
+
+        CScript nullDataScript = GetScriptForNullAssetDataDestination(p2ahDest);
+
+        CNullAssetTxData nullData("#TAGTEST", (int)QualifierType::ADD_QUALIFIER);
+        nullData.ConstructTransaction(nullDataScript);
+
+        BOOST_CHECK(NullAssetDataScriptUsesTypedDestination(nullDataScript));
+        BOOST_CHECK_EQUAL(NullAssetTxDataPayloadOffset(nullDataScript), NULL_ASSET_DATA_PAYLOAD_OFFSET_TYPED);
+
+        CNullAssetTxData fetchedData;
+        std::string fetchedAddress;
+        BOOST_CHECK(AssetNullDataFromScript(nullDataScript, fetchedData, fetchedAddress));
+        BOOST_CHECK_EQUAL(fetchedAddress, EncodeDestination(p2ahDest));
+        BOOST_CHECK_EQUAL(fetchedData.asset_name, "#TAGTEST");
+        BOOST_CHECK_EQUAL(fetchedData.flag, (int)QualifierType::ADD_QUALIFIER);
+
+        CTxDestination decoded;
+        BOOST_CHECK(ExtractDestination(nullDataScript, decoded));
+        const CAssetAuthID* decodedId = boost::get<CAssetAuthID>(&decoded);
+        BOOST_REQUIRE(decodedId != nullptr);
+        BOOST_CHECK(*decodedId == p2ahId);
+    }
+
+    BOOST_AUTO_TEST_CASE(legacy_p2pkh_null_data_still_p2pkh_test)
+    {
+        BOOST_TEST_MESSAGE("Running legacy P2PKH null-data identity");
+
+        CTxDestination p2pkh = DecodeDestination(GetParams().GlobalBurnAddress());
+        CScript nullDataScript = GetScriptForNullAssetDataDestination(p2pkh);
+
+        CNullAssetTxData nullData("#LEGACY", (int)QualifierType::ADD_QUALIFIER);
+        nullData.ConstructTransaction(nullDataScript);
+
+        BOOST_CHECK(!NullAssetDataScriptUsesTypedDestination(nullDataScript));
+        BOOST_CHECK_EQUAL(NullAssetTxDataPayloadOffset(nullDataScript), NULL_ASSET_DATA_PAYLOAD_OFFSET_LEGACY);
+
+        std::string fetchedAddress;
+        CNullAssetTxData fetchedData;
+        BOOST_CHECK(AssetNullDataFromScript(nullDataScript, fetchedData, fetchedAddress));
+        BOOST_CHECK_EQUAL(fetchedAddress, EncodeDestination(p2pkh));
+
+        CTxDestination decoded;
+        BOOST_CHECK(ExtractDestination(nullDataScript, decoded));
+        BOOST_CHECK(decoded.type() == typeid(CKeyID));
     }
 
 

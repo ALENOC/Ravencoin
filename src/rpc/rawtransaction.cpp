@@ -65,6 +65,10 @@ void TxToJSON(const CTransaction& tx, const uint256 hashBlock, UniValue& entry, 
                         in.pushKV("address", CRavenAddress(CKeyID(spentInfo.addressHash)).ToString());
                     } else if (spentInfo.addressType == 2) {
                         in.pushKV("address", CRavenAddress(CScriptID(spentInfo.addressHash)).ToString());
+                    } else if (spentInfo.addressType == 3) {
+                        /** RVN START */
+                        in.pushKV("address", CRavenAddress(CAssetAuthID(spentInfo.addressHash)).ToString());
+                        /** RVN END */
                     }
                 }
                 newVin.push_back(in);
@@ -1466,7 +1470,8 @@ UniValue createrawtransaction(const JSONRPCRequest& request)
 
                     // tagging
                     for (int i = 0; i < (int)addresses.size(); i++) {
-                        CScript tag_string_script = GetScriptForNullAssetDataDestination(DecodeDestination(addresses[i].get_str()));
+                        CTxDestination tag_dest = DecodeDestination(addresses[i].get_str());
+                        CScript tag_string_script = GetScriptForNullAssetDataDestination(tag_dest);
                         CNullAssetTxData tagString(strQualifier, tag_op);
                         tagString.ConstructTransaction(tag_string_script);
                         CTxOut out_tag(0, tag_string_script);
@@ -1506,7 +1511,8 @@ UniValue createrawtransaction(const JSONRPCRequest& request)
 
                     // freezing
                     for (int i = 0; i < (int)addresses.size(); i++) {
-                        CScript freeze_string_script = GetScriptForNullAssetDataDestination(DecodeDestination(addresses[i].get_str()));
+                        CTxDestination freeze_dest = DecodeDestination(addresses[i].get_str());
+                        CScript freeze_string_script = GetScriptForNullAssetDataDestination(freeze_dest);
                         CNullAssetTxData freezeString(strAssetName, freeze_op);
                         freezeString.ConstructTransaction(freeze_string_script);
                         CTxOut out_freeze(0, freeze_string_script);
@@ -1919,6 +1925,7 @@ UniValue signrawtransaction(const JSONRPCRequest& request)
             "         \"vout\":n,                  (numeric, required) The output number\n"
             "         \"scriptPubKey\": \"hex\",   (string, required) script key\n"
             "         \"redeemScript\": \"hex\",   (string, required for P2SH or P2WSH) redeem script\n"
+            "         \"assetAuthPreimage\": \"hex\", (string, required for P2AH) pay-to-asset-hash preimage\n"
             "         \"amount\": value            (numeric, required) The amount spent\n"
             "       }\n"
             "       ,...\n"
@@ -2049,7 +2056,11 @@ UniValue signrawtransaction(const JSONRPCRequest& request)
                 if (prevOut.exists("amount")) {
                     newcoin.out.nValue = AmountFromValue(find_value(prevOut, "amount"));
                 }
-                newcoin.nHeight = 1;
+                // Keep the chain height. A placeholder height of 1 made every
+                // supplied prevout look pre-activation, so the signer skipped
+                // the authorizer SIGHASH_ALL rule. An unknown prevout fails
+                // closed to the strict rule.
+                newcoin.nHeight = coin.IsSpent() ? MEMPOOL_HEIGHT : coin.nHeight;
                 view.AddCoin(out, std::move(newcoin), true);
             }
 
@@ -2070,6 +2081,30 @@ UniValue signrawtransaction(const JSONRPCRequest& request)
                     tempKeystore.AddCScript(redeemScript);
                 }
             }
+
+            /** RVN START */
+            // if assetAuthPreimage given for a P2AH (pay-to-asset-hash) input, add it to the
+            // tempKeystore so the input's scriptSig can be filled with the preimage push
+            if (scriptPubKey.IsAssetAuthScript()) {
+                UniValue v = find_value(prevOut, "assetAuthPreimage");
+                if (!v.isNull()) {
+                    std::vector<unsigned char> preimageData(ParseHexV(v, "assetAuthPreimage"));
+                    CAssetAuthPreimage checkPreimage;
+                    std::string strStrictError;
+                    if (!AssetAuthPreimageStrictFromRaw(preimageData, checkPreimage, strStrictError))
+                        throw JSONRPCError(RPC_INVALID_PARAMETER,
+                            strprintf("assetAuthPreimage failed strict validation: %s", strStrictError));
+                    tempKeystore.AddAssetAuthPreimage(preimageData);
+#ifdef ENABLE_WALLET
+                    // When signing with the wallet, the preimage needs to be visible to the
+                    // wallet keystore as well (in-memory only; not persisted unless the user
+                    // calls addassetauthaddress)
+                    if (!fGivenKeys && pwallet)
+                        pwallet->LoadAssetAuthPreimage(preimageData);
+#endif
+                }
+            }
+            /** RVN END */
         }
     }
 
@@ -2097,6 +2132,21 @@ UniValue signrawtransaction(const JSONRPCRequest& request)
     }
 
     bool fHashSingle = ((nHashType & ~SIGHASH_ANYONECANPAY) == SIGHASH_SINGLE);
+
+    /** RVN START - F-08: an authorizer input of a post-activation P2AH spend
+     *  must sign with exact SIGHASH_ALL. Other inputs keep the requested
+     *  sighash. Enforce that here so the RPC does not return a transaction
+     *  consensus will reject. */
+    const CTransaction txSighash(mtx);
+    const bool fNeedsOwnerRules = AssetAuthSpendNeedsOwnerRules(txSighash, view, AreAssetAuthDeployed());
+    if (fNeedsOwnerRules && nHashType != SIGHASH_ALL) {
+        for (unsigned int i = 0; i < mtx.vin.size(); i++) {
+            if (IsAssetAuthAuthorizerCoin(view.AccessCoin(mtx.vin[i].prevout)))
+                throw JSONRPCError(RPC_INVALID_PARAMETER,
+                                   "P2AH (pay-to-asset-hash) authorizers require SIGHASH_ALL signatures");
+        }
+    }
+    /** RVN END */
 
     // Script verification errors
     UniValue vErrors(UniValue::VARR);
@@ -2135,9 +2185,12 @@ UniValue signrawtransaction(const JSONRPCRequest& request)
         UpdateTransaction(mtx, i, sigdata);
 
         ScriptError serror = SCRIPT_ERR_OK;
+        unsigned int nCompleteFlags = scriptVerifyFlags;
+        if (fNeedsOwnerRules && IsAssetAuthAuthorizerCoin(coin))
+            nCompleteFlags |= SCRIPT_VERIFY_REQUIRE_SIGHASH_ALL;
         if (!VerifyScript(
                 txin.scriptSig, prevPubKey, &txin.scriptWitness,
-                scriptVerifyFlags,
+                nCompleteFlags,
                 TransactionSignatureChecker(
                     &txConst, i, amount,
                     GetParams().GetConsensus().pqSignatureContext),

@@ -90,29 +90,23 @@ static bool SignStep(const BaseSignatureCreator& creator, const CScript& scriptP
         return false;
     /** RVN START */
     case TX_NEW_ASSET:
-        {
-        uint256 program;
-        if (IsPQOnlyAssetScript(scriptPubKey, program)) {
-            CPQKey pqKey;
-            return creator.KeyStore().GetPQKey(program, pqKey) && pqKey.IsValid();
-        }
-        }
-        keyID = CKeyID(uint160(vSolutions[0]));
-        if (!Sign1(keyID, creator, scriptPubKey, ret, sigversion))
-            return false;
-        else
-        {
-            CPubKey vch;
-            creator.KeyStore().GetPubKey(keyID, vch);
-            ret.push_back(ToByteVector(vch));
-        }
-        return true;
     case TX_TRANSFER_ASSET:
+    case TX_REISSUE_ASSET:
+    case TX_ISSUE_MINEABLE:
+    case TX_REISSUE_MINEABLE:
         {
         uint256 program;
         if (IsPQOnlyAssetScript(scriptPubKey, program)) {
             CPQKey pqKey;
             return creator.KeyStore().GetPQKey(program, pqKey) && pqKey.IsValid();
+        }
+        if (scriptPubKey.IsAssetAuthScript()) {
+            std::vector<unsigned char> vchPreimage;
+            if (creator.KeyStore().GetAssetAuthPreimage(uint160(vSolutions[0]), vchPreimage)) {
+                ret.push_back(vchPreimage);
+                return true;
+            }
+            return false;
         }
         }
         keyID = CKeyID(uint160(vSolutions[0]));
@@ -126,24 +120,14 @@ static bool SignStep(const BaseSignatureCreator& creator, const CScript& scriptP
         }
         return true;
 
-    case TX_REISSUE_ASSET:
-        {
-        uint256 program;
-        if (IsPQOnlyAssetScript(scriptPubKey, program)) {
-            CPQKey pqKey;
-            return creator.KeyStore().GetPQKey(program, pqKey) && pqKey.IsValid();
+    case TX_ASSET_AUTH: {
+        std::vector<unsigned char> vchPreimage;
+        if (creator.KeyStore().GetAssetAuthPreimage(uint160(vSolutions[0]), vchPreimage)) {
+            ret.push_back(vchPreimage);
+            return true;
         }
-        }
-        keyID = CKeyID(uint160(vSolutions[0]));
-        if (!Sign1(keyID, creator, scriptPubKey, ret, sigversion))
-            return false;
-        else
-        {
-            CPubKey vch;
-            creator.KeyStore().GetPubKey(keyID, vch);
-            ret.push_back(ToByteVector(vch));
-        }
-        return true;
+        return false;
+    }
     /** RVN END */
     case TX_PUBKEY:
         keyID = CPubKey(vSolutions[0]).GetID();
@@ -511,8 +495,11 @@ static Stacks CombineSignatures(const CScript& scriptPubKey, const BaseSignature
             return sigs2;
         return sigs1;
     case TX_WITNESS_V2_PQ_KEYHASH:
-        // RIP-25: PQ ML-DSA-44: prefer the more complete witness
         if (sigs1.witness.empty() || sigs1.witness[0].empty())
+            return sigs2;
+        return sigs1;
+    case TX_ASSET_AUTH:
+        if (sigs1.script.empty() || sigs1.script[0].empty())
             return sigs2;
         return sigs1;
 

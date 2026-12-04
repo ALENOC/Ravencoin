@@ -119,6 +119,10 @@ enum
     // RIP-25: Making v2+ witness programs non-standard (without PQ activation)
     //
             SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_V2 = (1U << 17),
+
+    // Applied only to the key-protected owner inputs that authorize a
+    // post-activation pay-to-asset-hash spend.
+            SCRIPT_VERIFY_REQUIRE_SIGHASH_ALL = (1U << 18),
 };
 
 bool CheckSignatureEncoding(const std::vector<unsigned char> &vchSig, unsigned int flags, ScriptError *serror);
