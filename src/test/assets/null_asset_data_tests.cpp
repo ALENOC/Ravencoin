@@ -93,6 +93,8 @@ BOOST_FIXTURE_TEST_SUITE(null_asset_data_tests, BasicTestingSetup)
 
         BOOST_CHECK(!CheckTransaction(tx, state));
         BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-txns-null-data-asset-name-empty");
+    }
+
     BOOST_AUTO_TEST_CASE(p2ah_typed_null_data_roundtrip_test)
     {
         BOOST_TEST_MESSAGE("Running P2AH typed null-data roundtrip");

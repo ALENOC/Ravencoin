@@ -25,6 +25,7 @@
 #endif
 
 #include <boost/thread.hpp>
+#include <boost/version.hpp>
 
 namespace {
 using SalvageString =
@@ -1070,7 +1071,12 @@ bool CWalletDBWrapper::Backup(const std::string& strDest)
                     pathDest /= strFile;
 
                 try {
+#if BOOST_VERSION >= 107400
                     fs::copy_file(pathSrc, pathDest, fs::copy_options::overwrite_existing);
+#else
+                    // Boost < 1.74 (the depends pin is 1.71) only has the older enum.
+                    fs::copy_file(pathSrc, pathDest, fs::copy_option::overwrite_if_exists);
+#endif
                     LogPrintf("copied %s to %s\n", strFile, pathDest.string());
                     return true;
                 } catch (const fs::filesystem_error& e) {
