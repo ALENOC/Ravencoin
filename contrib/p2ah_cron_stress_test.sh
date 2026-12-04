@@ -26,7 +26,6 @@ P2AH_STRESS_ROUNDS="${P2AH_STRESS_ROUNDS:-1}"
 P2AH_RUN_RELATED="${P2AH_RUN_RELATED:-0}"
 P2AH_JOBS="${P2AH_JOBS:-$(nproc)}"
 LOCK_FILE="${P2AH_LOCK_FILE:-/tmp/p2ah_cron_stress_test.lock}"
-PTHREAD_SHIM="${P2AH_PTHREAD_SHIM:-/tmp/pthread_yield_compat.c}"
 
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_LOG="${P2AH_LOG_DIR}/run-${RUN_ID}.log"
@@ -58,19 +57,7 @@ PASSED=0
 FAILED=0
 SKIPPED=0
 
-ensure_pthread_shim() {
-    if [[ ! -f /tmp/pthread_yield_compat.o ]]; then
-        if [[ ! -f "${PTHREAD_SHIM}" ]]; then
-            cat > "${PTHREAD_SHIM}" <<'EOF'
-#include <sched.h>
-int pthread_yield(void) { return sched_yield(); }
-EOF
-        fi
-        gcc -c "${PTHREAD_SHIM}" -o /tmp/pthread_yield_compat.o
-    fi
-}
-
-ensure_binaries() {
+ensure_binaries() (
     if [[ -x "${TEST_BIN}" && -x "${RAVEND_BIN}" ]]; then
         return 0
     fi
@@ -79,7 +66,17 @@ ensure_binaries() {
         return 1
     fi
     echo "Building ravend + test_raven..."
-    ensure_pthread_shim
+    shim_dir=$(mktemp -d)
+    trap 'rm -rf -- "${shim_dir}"' EXIT
+    shim_source="${P2AH_PTHREAD_SHIM:-${shim_dir}/pthread_yield_compat.c}"
+    if [[ -z "${P2AH_PTHREAD_SHIM:-}" ]]; then
+        cat > "${shim_source}" <<'EOF'
+#include <sched.h>
+int pthread_yield(void) { return sched_yield(); }
+EOF
+    fi
+    shim_object="${shim_dir}/pthread_yield_compat.o"
+    gcc -c "${shim_source}" -o "${shim_object}"
     if [[ ! -f Makefile ]]; then
         ./autogen.sh
         BDB_LIBS='-L/opt/db4/lib -ldb_cxx-4.8 -lpthread' \
@@ -87,8 +84,8 @@ ensure_binaries() {
         LDFLAGS='-lpthread' \
         ./configure --disable-shared --with-pic --enable-benchmark=no --with-bignum=no --enable-module-recovery
     fi
-    make -j"${P2AH_JOBS}" -C src ravend test/test_raven LIBS="/tmp/pthread_yield_compat.o"
-}
+    make -j"${P2AH_JOBS}" -C src ravend test/test_raven LIBS="${shim_object}"
+)
 
 run_step() {
     local name="$1"

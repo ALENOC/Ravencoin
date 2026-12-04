@@ -57,6 +57,13 @@ BasicTestingSetup::BasicTestingSetup(const std::string &chainName)
 
 BasicTestingSetup::~BasicTestingSetup()
 {
+    SetAssetsActive(false);
+    SetRip5AssetsActive(false);
+    SetMineableAssetsActive(false);
+    SetEnforcedValues(false);
+    SetEnforcedCoinbase(false);
+    SetTransferScriptsSizeActive(false);
+    fAssetIndex = false;
     ECC_Stop();
 }
 

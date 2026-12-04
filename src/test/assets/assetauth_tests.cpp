@@ -275,6 +275,33 @@ BOOST_FIXTURE_TEST_SUITE(assetauth_tests, BasicTestingSetup)
         BOOST_CHECK_MESSAGE(CheckTxAssetAuthInputs(tx, coins, strError), strError);
     }
 
+    BOOST_AUTO_TEST_CASE(protected_owner_authorizes_p2ah_spend)
+    {
+        const CAssetAuthPreimage preimage = MakePreimage(1, {"ALPHA!"});
+        const uint256 program = uint256S("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+        CScript legacyOwner = MakeKeyScript();
+        CAssetTransfer("ALPHA!", OWNER_ASSET_AMOUNT).ConstructTransaction(legacyOwner);
+        CScript protectedOwner;
+        BOOST_REQUIRE(BuildPQOnlyAssetScript(legacyOwner, program, protectedOwner));
+
+        CCoinsView view;
+        CCoinsViewCache coins(&view);
+        CMutableTransaction spend;
+        spend.vin.emplace_back(AddCoin(coins, MakeP2AHScript(preimage), 50 * COIN, 1));
+        spend.vin.back().scriptSig = MakeP2AHScriptSig(preimage);
+        spend.vin.emplace_back(AddCoin(coins, protectedOwner, 0, 2));
+        spend.vin.emplace_back(AddCoin(coins, GetScriptForWitnessV2PQ(program), COIN, 3));
+        spend.vout.emplace_back(50 * COIN, MakeKeyScript());
+        spend.vout.emplace_back(0, protectedOwner);
+
+        CValidationState state;
+        constexpr int activationHeight = 10;
+        BOOST_REQUIRE(Consensus::CheckTxPQAssets(CTransaction(spend), state, coins, activationHeight));
+        std::string error;
+        BOOST_CHECK_MESSAGE(CheckTxAssetAuthInputs(CTransaction(spend), coins, error, nullptr,
+                                                  activationHeight), error);
+    }
+
     BOOST_AUTO_TEST_CASE(authorization_no_movement_test)
     {
         BOOST_TEST_MESSAGE("Running P2AH Authorization No Movement Test");

@@ -2,7 +2,10 @@ name: Build Raven
 
 on:
   push:
+    tags:
+      - v*-combined.*
     branches:
+      - release_4.8.0
       - fix/rip25-v48-glm-remediation
       - feature/rip25-v481-upstream
   pull_request:
@@ -104,7 +107,9 @@ jobs:
             feature_restricted_dbcrash.py feature_restricted_verifydb.py feature_restricted_verifydb_root.py \
             feature_restricted_verifydb_freeze.py feature_restricted_verifydb_global.py feature_restricted_verifydb_verifier.py \
             feature_restricted_root_cache.py feature_restricted_root_split.py feature_restricted_root_prefix_split.py \
-            feature_reissue_mempool_block_split.py feature_restricted_assets.py feature_raw_restricted_assets.py
+            feature_reissue_mempool_block_split.py feature_restricted_assets.py feature_raw_restricted_assets.py \
+            feature_assetauth.py feature_assetauth_restricted_p2ah.py feature_assetauth_fixes.py feature_assetauth_crossfix.py \
+            feature_assetauth_typed_null_data_gate.py feature_mineable_assets.py
 
       - name: Verify tested source and commit
         shell: bash
@@ -342,6 +347,10 @@ jobs:
           echo "target=${{ matrix.OS }}"
           echo "host=${{ matrix.host }}"
           echo "source_archive=$source_archive"
+          echo "depends_tree=$(git rev-parse HEAD:depends)"
+          echo "runner_image=${ImageOS:-unknown}:${ImageVersion:-unknown}"
+          echo "configure=$(../config.status --config)"
+          echo "workflow_run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           echo "status=unsigned CI build; Windows and macOS outputs are not signed final releases"
         } > PROVENANCE.txt
         test -s PROVENANCE.txt

@@ -306,8 +306,10 @@ UniValue verifyassetauth(const JSONRPCRequest& request)
     // Build a view of the inputs from the UTXO set, mempool, and any provided prevtxs
     CCoinsView viewDummy;
     CCoinsViewCache view(&viewDummy);
+    int pqAssetActivationHeight;
     {
         LOCK2(cs_main, mempool.cs);
+        pqAssetActivationHeight = GetPQAssetActivationHeightForPrev(chainActive.Tip(), GetParams().GetConsensus());
         CCoinsViewCache &viewChain = *pcoinsTip;
         CCoinsViewMemPool viewMempool(&viewChain, mempool);
         view.SetBackend(viewMempool); // temporarily switch cache backend to db+mempool view
@@ -383,7 +385,7 @@ UniValue verifyassetauth(const JSONRPCRequest& request)
     // Run the same authorization check that consensus runs
     std::string strError;
     std::vector<CAssetAuthInputInfo> vInfo;
-    bool fValid = CheckTxAssetAuthInputs(tx, view, strError, &vInfo);
+    bool fValid = CheckTxAssetAuthInputs(tx, view, strError, &vInfo, pqAssetActivationHeight);
 
     for (const auto& info : vInfo) {
         UniValue input(UniValue::VOBJ);
@@ -592,6 +594,7 @@ struct P2AHUtxo {
 struct AuthKeyInput {
     std::string assetName;
     COutput output;
+    uint256 pqProgram;
 };
 
 /** Watched P2AH input spent to authorize a chained spend; owner token returns to this P2AH */
@@ -619,6 +622,8 @@ struct ResolveCtx {
     // blocking on per-outpoint consumption.
     std::set<std::string> availableRootNames;
     unsigned long steps;
+    int pqAssetActivationHeight;
+    const std::map<uint256, COutput>& pqAnchors;
 };
 
 /** One candidate P2AH holding of an owner asset */
@@ -759,10 +764,20 @@ static bool TrySatisfyName(ResolveCtx& ctx, const std::string& ownerName,
             // Only signature-spendable coins can serve as roots.
             if (!out.fSpendable)
                 continue;
+            uint256 pqProgram;
+            if (ctx.pqAssetActivationHeight >= 0) {
+                const CBlockIndex* origin = nullptr;
+                out.tx->GetDepthInMainChain(origin);
+                const CScript& script = out.tx->tx->vout[out.i].scriptPubKey;
+                if ((origin && origin->nHeight < ctx.pqAssetActivationHeight) ||
+                    script.empty() || script[0] != OP_1 || !GetPQAssetProgram(script, pqProgram) ||
+                    !ctx.pqAnchors.count(pqProgram))
+                    continue;
+            }
             auto id = std::make_pair(out.tx->GetHash(), out.i);
             if (!ctx.usedKey.insert(id).second)
                 continue;
-            keyInputs.push_back({ownerName, out});
+            keyInputs.push_back({ownerName, out, pqProgram});
             ctx.availableRootNames.insert(ownerName);
             return true;
         }
@@ -805,9 +820,10 @@ static bool ResolveAssetAuth(CWallet* pwallet,
     const std::map<std::string, std::vector<COutput> >& mapAssetCoins,
     const CAssetAuthPreimage& preimage, std::vector<AuthKeyInput>& keyInputs,
     std::vector<AuthP2AHInput>& p2ahInputs, std::set<COutPoint>& usedP2AH,
-    std::set<std::pair<uint256, unsigned int> >& usedKey)
+    std::set<std::pair<uint256, unsigned int> >& usedKey,
+    int pqAssetActivationHeight, const std::map<uint256, COutput>& pqAnchors)
 {
-    ResolveCtx ctx{pwallet, mapAssetCoins, {}, {}, {}, 0};
+    ResolveCtx ctx{pwallet, mapAssetCoins, {}, {}, {}, 0, pqAssetActivationHeight, pqAnchors};
 
     if (!ResolveRequirements(ctx, preimage.vOwnerAssetNames, preimage.nRequired,
                              keyInputs, p2ahInputs, 0)) {
@@ -963,12 +979,30 @@ UniValue spendassetauth(const JSONRPCRequest& request)
     std::map<std::string, std::vector<COutput> > mapAssetCoins;
     pwallet->AvailableAssets(mapAssetCoins, true, nullptr);
 
+    const auto& consensus = GetParams().GetConsensus();
+    const int pqAssetActivationHeight = GetPQAssetActivationHeightForPrev(chainActive.Tip(), consensus);
+    std::map<uint256, COutput> pqAnchors;
+    if (pqAssetActivationHeight >= 0) {
+        std::vector<COutput> availableCoins;
+        pwallet->AvailableCoins(availableCoins, true, nullptr);
+        for (const COutput& output : availableCoins) {
+            if (!output.fSpendable)
+                continue;
+            const CTxOut& txout = output.tx->tx->vout[output.i];
+            int version;
+            std::vector<unsigned char> program;
+            if (txout.nValue > 0 && txout.scriptPubKey.IsWitnessProgram(version, program) &&
+                version == 2 && program.size() == 32)
+                pqAnchors.emplace(uint256(program), output);
+        }
+    }
+
     std::vector<AuthKeyInput> vKeyAuthInputs;
     std::vector<AuthP2AHInput> vP2AHAuthInputs;
     std::set<COutPoint> usedP2AHAuth;
     std::set<std::pair<uint256, unsigned int> > usedKeyAuth;
     if (!ResolveAssetAuth(pwallet, mapAssetCoins, preimage, vKeyAuthInputs, vP2AHAuthInputs,
-                          usedP2AHAuth, usedKeyAuth)) {
+                          usedP2AHAuth, usedKeyAuth, pqAssetActivationHeight, pqAnchors)) {
         std::string strNeed;
         for (const auto& name : preimage.vOwnerAssetNames)
             strNeed += (strNeed.empty() ? "" : ", ") + name;
@@ -1070,8 +1104,22 @@ UniValue spendassetauth(const JSONRPCRequest& request)
     std::map<std::string, CAmount> mapAssetsIn;
     std::set<std::string> setAuthAssetsMoved;
 
+    std::set<COutPoint> protectedOwnerInputs;
+    std::set<uint256> usedAnchorPrograms;
+    std::vector<CTxOut> returnedAnchors;
     for (const auto& keyIn : vKeyAuthInputs) {
-        mtx.vin.push_back(CTxIn(COutPoint(keyIn.output.tx->GetHash(), keyIn.output.i)));
+        const COutPoint ownerOutpoint(keyIn.output.tx->GetHash(), keyIn.output.i);
+        mtx.vin.emplace_back(ownerOutpoint);
+        if (pqAssetActivationHeight >= 0) {
+            protectedOwnerInputs.insert(ownerOutpoint);
+            if (usedAnchorPrograms.insert(keyIn.pqProgram).second) {
+                const COutput& anchor = pqAnchors.at(keyIn.pqProgram);
+                mtx.vin.emplace_back(COutPoint(anchor.tx->GetHash(), anchor.i));
+                returnedAnchors.push_back(anchor.tx->tx->vout[anchor.i]);
+                nRvnIn += returnedAnchors.back().nValue;
+                nTotalRvnOut += returnedAnchors.back().nValue;
+            }
+        }
         mapAssetsIn[keyIn.assetName] += OWNER_ASSET_AMOUNT;
         setAuthAssetsMoved.insert(keyIn.assetName);
     }
@@ -1099,9 +1147,12 @@ UniValue spendassetauth(const JSONRPCRequest& request)
                 break;
             if (!out.fSpendable)
                 continue;
-            if (out.tx->tx->vout[out.i].scriptPubKey.IsAssetScript())
+            const COutPoint outpoint(out.tx->GetHash(), out.i);
+            if (out.tx->tx->vout[out.i].scriptPubKey.IsAssetScript() ||
+                std::any_of(mtx.vin.begin(), mtx.vin.end(),
+                            [&](const CTxIn& input) { return input.prevout == outpoint; }))
                 continue;
-            mtx.vin.push_back(CTxIn(COutPoint(out.tx->GetHash(), out.i)));
+            mtx.vin.emplace_back(outpoint);
             nRvnIn += out.tx->tx->vout[out.i].nValue;
         }
 
@@ -1113,11 +1164,28 @@ UniValue spendassetauth(const JSONRPCRequest& request)
     // 1. Requested destination outputs
     for (const auto& out : vDestOuts)
         mtx.vout.push_back(out);
+    mtx.vout.insert(mtx.vout.end(), returnedAnchors.begin(), returnedAnchors.end());
 
     // 2. Authorization roots move to fresh keys; chained tokens return to their parent P2AH
     UniValue ownerDestinations(UniValue::VARR);
     UniValue ownerAssetsMoved(UniValue::VARR);
     for (const auto& keyIn : vKeyAuthInputs) {
+        if (pqAssetActivationHeight >= 0) {
+            const CScript& inputScript = keyIn.output.tx->tx->vout[keyIn.output.i].scriptPubKey;
+            CTxDestination ownerDestination;
+            if (!ExtractDestination(inputScript, ownerDestination))
+                throw JSONRPCError(RPC_WALLET_ERROR, "Cannot decode protected owner destination");
+            CScript transferScript = GetScriptForDestination(ownerDestination);
+            CAssetTransfer(keyIn.assetName, OWNER_ASSET_AMOUNT).ConstructTransaction(transferScript);
+            CScript protectedScript;
+            if (!BuildPQOnlyAssetScript(transferScript, keyIn.pqProgram, protectedScript))
+                throw JSONRPCError(RPC_WALLET_ERROR, "Cannot build protected owner token return");
+            mtx.vout.emplace_back(0, protectedScript);
+            ownerAssetsMoved.push_back(keyIn.assetName);
+            ownerDestinations.push_back(EncodeDestination(ownerDestination) + "|" +
+                EncodeDestination(WitnessV2PQDestination(keyIn.pqProgram)));
+            continue;
+        }
         CPubKey newKey;
         if (!pwallet->GetKeyFromPool(newKey))
             throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, "Keypool ran out, please call keypoolrefill first");
@@ -1181,9 +1249,11 @@ UniValue spendassetauth(const JSONRPCRequest& request)
                 return false;
             }
 
+            if (protectedOwnerInputs.count(txin.prevout))
+                continue; // The matching native witness-v2 input signs for the owner token.
             SignatureData sigdata;
-            if (!ProduceSignature(MutableTransactionSignatureCreator(pwallet, &tx, i, prevOut.nValue, SIGHASH_ALL),
-                                  prevOut.scriptPubKey, sigdata))
+            if (!ProduceSignature(MutableTransactionSignatureCreator(pwallet, &tx, i, prevOut.nValue,
+                                  SIGHASH_ALL, consensus.pqSignatureContext), prevOut.scriptPubKey, sigdata))
                 return false;
             UpdateTransaction(tx, i, sigdata);
         }

@@ -361,29 +361,34 @@ BOOST_AUTO_TEST_CASE(check_tx_assets_transfer_balance)
     CCoinsView view;
     CCoinsViewCache coins(&view);
 
-    CAssetTransfer asset("BALTEST", 1000 * COIN);
-    CScript script = GetScriptForDestination(DecodeDestination(GetParams().GlobalBurnAddress()));
-    asset.ConstructTransaction(script);
+    const std::string address = GetParams().GlobalBurnAddress();
+    const CScript destination = GetScriptForDestination(DecodeDestination(address));
+    CAssetsCache assets;
+    BOOST_REQUIRE(assets.AddNewAsset(CNewAsset("BALTEST", 1000 * COIN, 0, 1, 0, ""),
+                                     address, 1, uint256()));
+
+    CScript inputScript = destination;
+    CAssetTransfer("BALTEST", 1000 * COIN).ConstructTransaction(inputScript);
     uint256 hash = uint256S("1111111111111111111111111111111111111111111111111111111111111111");
-    coins.AddCoin(COutPoint(hash, 0), Coin(CTxOut(0, script), 200, 0), true);
+    coins.AddCoin(COutPoint(hash, 0), Coin(CTxOut(0, inputScript), 200, 0), true);
 
     CMutableTransaction spend;
     spend.vin.emplace_back(COutPoint(hash, 0));
-    CAssetTransfer outXfer("BALTEST", 1000 * COIN);
-    CScript outScript = script;
-    outXfer.ConstructTransaction(outScript);
-    spend.vout.emplace_back(0, outScript);
+    CScript outputScript = destination;
+    CAssetTransfer("BALTEST", 1000 * COIN).ConstructTransaction(outputScript);
+    spend.vout.emplace_back(0, outputScript);
 
     CValidationState state;
     std::vector<std::pair<std::string, uint256>> vReissue;
-    BOOST_CHECK(Consensus::CheckTxAssets(spend, state, coins, passets, false, vReissue, true));
+    BOOST_REQUIRE(Consensus::CheckTxAssets(spend, state, coins, &assets, false, vReissue, true));
 
-    spend.vout[0].nValue = 1;
-    CScript badScript = GetScriptForDestination(DecodeDestination(GetParams().GlobalBurnAddress()));
-    CAssetTransfer badXfer("BALTEST", 500 * COIN);
-    badXfer.ConstructTransaction(badScript);
+    CScript badScript = destination;
+    CAssetTransfer("BALTEST", 500 * COIN).ConstructTransaction(badScript);
     spend.vout[0].scriptPubKey = badScript;
-    BOOST_CHECK(!Consensus::CheckTxAssets(spend, state, coins, passets, false, vReissue, true));
+    CValidationState invalidState;
+    BOOST_CHECK(!Consensus::CheckTxAssets(spend, invalidState, coins, &assets, false, vReissue, true));
+    BOOST_CHECK_EQUAL(invalidState.GetRejectReason(),
+                      "bad-tx-inputs-outputs-mismatch Bad Transaction - Assets would be burnt BALTEST");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

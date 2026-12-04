@@ -11,6 +11,7 @@
 #include "validation.h"
 
 #include <algorithm>
+#include <limits>
 
 CMineableSchedule::CMineableSchedule()
 {
@@ -161,8 +162,10 @@ CAmount CalculateMineableIssuanceCost(const CIssueMineable& issue)
 {
     if (issue.nPerBlock <= 0)
         return MIN_MINEABLE_ISSUANCE_COST;
-    const int periods = static_cast<int>(issue.nTotalQty / issue.nPerBlock);
-    CAmount cost = periods * MINEABLE_COST_PER_PERIOD;
+    const CAmount periods = issue.nTotalQty / issue.nPerBlock;
+    if (periods > MAX_MONEY / MINEABLE_COST_PER_PERIOD)
+        return MAX_MONEY;
+    const CAmount cost = periods * MINEABLE_COST_PER_PERIOD;
     return std::max(MIN_MINEABLE_ISSUANCE_COST, cost);
 }
 
@@ -173,9 +176,10 @@ void GetMineableIssuanceEstimate(const CIssueMineable& issue, CAmount& cost, int
     months = 0;
     if (issue.nPerBlock <= 0 || issue.nNthBlock <= 0)
         return;
-    const int periods = static_cast<int>(issue.nTotalQty / issue.nPerBlock);
-    const int blocks = periods * issue.nNthBlock;
-    days = blocks / (60 * 24);
+    const CAmount periods = std::min<CAmount>(issue.nTotalQty / issue.nPerBlock,
+                                              std::numeric_limits<int>::max());
+    const CAmount blocks = periods * issue.nNthBlock;
+    days = static_cast<int>(std::min<CAmount>(blocks / (60 * 24), std::numeric_limits<int>::max()));
     months = days / 30;
 }
 
@@ -198,6 +202,10 @@ bool CheckIssueMineable(const CIssueMineable& issue, std::string& strError)
         strError = "bad-txns-mineable-per-block";
         return false;
     }
+    if (issue.nTotalQty / issue.nPerBlock > std::numeric_limits<int>::max()) {
+        strError = "bad-txns-mineable-periods";
+        return false;
+    }
     if (issue.nNthBlock < 1 || issue.nNthBlock > 10080) {
         strError = "bad-txns-mineable-nth-block";
         return false;
@@ -216,6 +224,10 @@ bool CheckIssueMineable(const CIssueMineable& issue, std::string& strError)
     }
     if (issue.fAllowExtension) {
         const CAmount cap = issue.nMaxTotalQty > 0 ? issue.nMaxTotalQty : issue.nTotalQty;
+        if (cap / issue.nPerBlock > std::numeric_limits<int>::max()) {
+            strError = "bad-txns-mineable-periods";
+            return false;
+        }
         if (cap < issue.nTotalQty) {
             strError = "bad-txns-mineable-max-below-total";
             return false;
@@ -247,16 +259,21 @@ CAmount CalculateMineableExtensionCost(const CMineableSchedule& schedule, CAmoun
     if (nAddQty > 0) {
         if (schedule.nPerBlock <= 0)
             return 0;
-        const int addPeriods = static_cast<int>(nAddQty / schedule.nPerBlock);
-        cost += addPeriods * MINEABLE_COST_PER_PERIOD;
+        const CAmount addPeriods = nAddQty / schedule.nPerBlock;
+        if (addPeriods > MAX_MONEY / MINEABLE_COST_PER_PERIOD)
+            return MAX_MONEY;
+        cost = addPeriods * MINEABLE_COST_PER_PERIOD;
     }
 
     const int effectiveNewNth = nNewNthBlock > 0 ? nNewNthBlock : schedule.nNthBlock;
     if (effectiveNewNth != schedule.nNthBlock) {
         if (effectiveNewNth == 1 && schedule.nNthBlock > 1) {
             const int remaining = schedule.GetTotalPeriods() - schedule.nClaimedPeriods;
+            const CAmount costPerPeriod = static_cast<CAmount>(schedule.nNthBlock - 1) * MINEABLE_COST_PER_PERIOD;
+            if (remaining > (MAX_MONEY - cost) / costPerPeriod)
+                return MAX_MONEY;
             if (remaining > 0)
-                cost += static_cast<CAmount>(remaining) * (schedule.nNthBlock - 1) * MINEABLE_COST_PER_PERIOD;
+                cost += remaining * costPerPeriod;
         } else if (!IsNthBlockExtensionCompatible(schedule.nNthBlock, effectiveNewNth)) {
             return MAX_MONEY;
         }
@@ -351,7 +368,7 @@ bool ContextualCheckReissueMineableSchedule(CAssetsCache* assetCache, CMineableA
         }
     }
     if (CalculateMineableExtensionCost(schedule, reissue.nAddQty, reissue.nNewNthBlock) >= MAX_MONEY) {
-        strError = "bad-txns-mineable-reissue-nth-indivisible";
+        strError = "bad-txns-mineable-reissue-cost";
         return false;
     }
 

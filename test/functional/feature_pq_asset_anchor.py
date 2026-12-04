@@ -68,6 +68,8 @@ class PQAssetAnchorTest(RavenTestFramework):
         preactivation_asset = 'PQEARLYPREFIX'
         node.issue(preactivation_asset, 1, legacy_address)
         restricted_base = 'PQRESTRICTBASE'
+        restricted_migration_root = 'PQMIGRATEISSUE'
+        node.issue(restricted_migration_root, 1, legacy_address)
         node.issue(restricted_base, 1, legacy_address)
         node.issuerestrictedasset('$' + restricted_base, 1, 'true',
                                   legacy_address)
@@ -700,6 +702,32 @@ class PQAssetAnchorTest(RavenTestFramework):
         node.generate(1)
         assert_equal(node.listmyassets(restricted_issue_name, True)
                      [restricted_issue_name]['balance'], 1)
+
+        # A root issued before bit 13 can authorize restricted issuance after
+        # its owner token moves to a protected destination with a funded anchor.
+        migrated_restricted = '$' + restricted_migration_root
+        assert_raises_rpc_error(-4, 'migrate the legacy authority first',
+                                node.issuerestrictedasset, migrated_restricted, 1,
+                                'true', composite_address)
+        migrated_owner = restricted_migration_root + '!'
+        node.transfer(migrated_owner, 1, composite_address)
+        node.sendtoaddress(pq_part, Decimal('1'))
+        node.generate(1)
+        node.issuerestrictedasset(migrated_restricted, 1, 'true', composite_address)
+        node.generate(1)
+        assert_equal(node.listmyassets(migrated_restricted, True)[migrated_restricted]['balance'], 1)
+
+        # The protected token can be returned with its anchor and authorize
+        # another native RVN spend from the same P2AH address.
+        custody = node.addassetauthaddress(1, [migrated_owner])['address']
+        node.sendtoaddress(custody, Decimal('4'))
+        node.sendtoaddress(pq_part, Decimal('1'))
+        node.generate(1)
+        recipient = node.getnewaddress()
+        for _ in range(2):
+            result = node.spendassetauth(custody, {recipient: Decimal('1')})
+            assert_equal(result['owner_assets_moved'], [migrated_owner])
+            node.generate(1)
 
         # A sub-qualifier returns its parent qualifier authority, not an
         # owner token, under the parent key's existing PQ program.

@@ -97,13 +97,13 @@ BOOST_AUTO_TEST_CASE(pq_asset_public_deployment_parameters)
     const auto& regAssets = regtest->GetConsensus().vDeployments[Consensus::DEPLOYMENT_PQ_ASSETS];
 
     BOOST_CHECK_EQUAL(mainAssets.bit, 13);
-    BOOST_CHECK_EQUAL(mainAssets.nStartTime, 1861920000LL);
+    BOOST_CHECK_EQUAL(mainAssets.nStartTime, 1798761600LL);
     BOOST_CHECK_EQUAL(mainAssets.nTimeout, 1909094400LL);
     BOOST_CHECK_EQUAL(mainAssets.nOverrideRuleChangeActivationThreshold, 1714);
     BOOST_CHECK_EQUAL(mainAssets.nOverrideMinerConfirmationWindow, 2016);
 
     BOOST_CHECK_EQUAL(testAssets.bit, 13);
-    BOOST_CHECK_EQUAL(testAssets.nStartTime, 1806537600LL);
+    BOOST_CHECK_EQUAL(testAssets.nStartTime, 1767225600LL);
     BOOST_CHECK_EQUAL(testAssets.nTimeout, 1853971200LL);
     BOOST_CHECK_EQUAL(testAssets.nOverrideRuleChangeActivationThreshold, 1310);
     BOOST_CHECK_EQUAL(testAssets.nOverrideMinerConfirmationWindow, 2016);

@@ -1672,8 +1672,8 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
             /** RVN START - Pay-to-asset-hash (P2AH) */
             // Owner-token inputs that authorize a post-activation P2AH spend
             // must sign with SIGHASH_ALL. Other inputs keep the caller's flags.
-            // The script cache stores one flag word for the whole transaction,
-            // so a per-input flag bypasses that cache.
+            // Include the effective per-input flags in the cache key when
+            // P2AH applies its SIGHASH_ALL rule.
             bool fPerInputSighash = false;
             std::vector<uint8_t> vAuthorizer(tx.vin.size(), 0);
             if (fAssetAuthSighashActive && AssetAuthSpendNeedsOwnerRules(tx, inputs, fAssetAuthSighashActive)) {
@@ -1696,9 +1696,11 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
                        .Write((unsigned char*)&flags, sizeof(flags));
             if (flags & SCRIPT_VERIFY_PQ_HYBRID)
                 cacheHasher.Write(pqSignatureContext.data(), pqSignatureContext.size());
+            if (fPerInputSighash)
+                cacheHasher.Write(vAuthorizer.data(), vAuthorizer.size());
             cacheHasher.Finalize(hashCacheEntry.begin());
             AssertLockHeld(cs_main); //TODO: Remove this requirement by making CuckooCache not require external locks
-            if (!fPerInputSighash && scriptExecutionCache.contains(hashCacheEntry, !cacheFullScriptStore)) {
+            if (scriptExecutionCache.contains(hashCacheEntry, !cacheFullScriptStore)) {
                 return true;
             }
 
@@ -1760,7 +1762,7 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
                 }
             }
 
-            if (fScriptChecks && cacheFullScriptStore && !pDeferredChecks && !fPerInputSighash) {
+            if (fScriptChecks && cacheFullScriptStore && !pDeferredChecks) {
                 // We executed all of the provided scripts, and were told to
                 // cache the result. Do so now.
                 scriptExecutionCache.insert(hashCacheEntry);
@@ -2638,6 +2640,7 @@ static TxAssetDeploymentContext GetTxAssetDeploymentContextLocked(const CBlockIn
         rip5State == THRESHOLD_ACTIVE,
         assetAuthState == THRESHOLD_ACTIVE,
         mineableState == THRESHOLD_ACTIVE,
+        assetAuthState == THRESHOLD_ACTIVE ? GetPQAssetActivationHeightLocked(pindexPrev, params) : -1,
     };
 }
 
@@ -3132,7 +3135,7 @@ static bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockInd
             /** RVN START */
             if (!assetContext.fAssetsDeployed) {
                 for (auto out : tx.vout)
-                    if (out.scriptPubKey.IsAssetScript())
+                    if (out.scriptPubKey.IsAssetScript(assetContext.fMineableAssetsDeployed))
                         return state.DoS(100, error("%s : Received Block with tx that contained an asset when assets wasn't active", __func__), REJECT_INVALID, "bad-txns-assets-not-active");
                     else if (out.scriptPubKey.IsNullAsset())
                         return state.DoS(100, error("%s : Received Block with tx that contained an null asset data tx when assets wasn't active", __func__), REJECT_INVALID, "bad-txns-null-data-assets-not-active");
@@ -6751,11 +6754,6 @@ void SetEnforcedCoinbase(bool value)
     fCheckCoinbaseAssetsIsActive = value;
 }
 
-// Only used by test framework
-void SetTransferOverflow(bool value) {
-    fCheckTransferOverflowIsActive = value;
-}
-
 void SetTransferScriptsSizeActive(bool value)
 {
     fTransferScriptIsActive = value;
@@ -6914,9 +6912,6 @@ bool IsRestrictedActive(unsigned int nBlockNumber)
 
 bool IsTransferOverflowCheckDeployed()
 {
-    if (fCheckTransferOverflowIsActive)
-        return true;
-
     LOCK(cs_main);
     return IsTransferOverflowCheckActiveLocked(chainActive.Tip(), GetParams().GetConsensus());
 }

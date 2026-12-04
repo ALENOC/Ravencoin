@@ -387,7 +387,7 @@ outputs and 35 later spends from the candidate, including an asset spend
 with empty scriptSig. This checks the asset format at ordinary block sizes;
 Core 4.8.0 does not enforce ML-DSA. FINDING-160 separately proves a split
 at the native 8 MWU boundary and requires a coordinated incompatible-rule
-upgrade plan. The bit-12 mainnet dates are now fixed at 2027-07-01 and
+upgrade plan. The compiled bit-12 mainnet dates in the combined release are 2027-01-01 and
 2029-01-01 UTC. The available testnet active chain was replayed from
 genesis with `-assumevalid=0` and checked through the recorded
 snapshots. Final-SHA artifacts and `make check`, the 8 MWU boundary
@@ -399,11 +399,11 @@ earlier deployment and is excluded.
 
 ## 16. Proposed Operator Activation Sequence
 
-This is the operator sequence for the approved bit-13 windows, not an
-authorization to publish the release or activate a public chain. Testnet
-starts on 2027-04-01 and times out on 2028-10-01 at 1310/2016;
-mainnet starts on 2029-01-01 and times out on 2030-07-01 at 1714/2016.
-The mainnet bit-12 window starts on 2027-07-01 and times out on
+This operator sequence describes the combined release signaling windows.
+Release publication and public activation require separate approval. Testnet
+signaling starts on 2026-01-01 and times out on 2028-10-01 at 1310/2016;
+mainnet signaling starts on 2027-01-01 and times out on 2030-07-01 at 1714/2016.
+The mainnet bit-12 window starts on 2027-01-01 and times out on
 2029-01-01 at 1714/2016. The approved FINDING-160 operator plan,
 testnet-history review, and final release qualification remain gates
 before public deployment. If bit 12 fails or activates too late for a

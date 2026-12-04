@@ -67,7 +67,9 @@ This branch proposes a Core 4.8.1 candidate based on Core 4.8.0. Official
 release qualification and the bit-12 rollout decision are still pending. The
 native-RVN witness-v2 implementation
 includes consensus, wallet, signing, policy, address encoding, and ML-DSA-44
-integration. Mainnet bit 12 activation requires miner signaling and a
+integration. The compiled mainnet signaling windows start on 2027-01-01 UTC
+for both bit 12 and bit 13. They time out on 2029-01-01 and 2030-07-01 UTC,
+respectively. Mainnet bit 12 activation requires miner signaling and a
 coordinated upgrade of miners, pools, full nodes, exchanges, and other
 validating services. At activation, the block-weight limit rises from 8 to
 12 MWU with the PQ witness discount, then to 16 MWU after a nominal year of

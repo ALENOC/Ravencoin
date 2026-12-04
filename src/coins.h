@@ -82,7 +82,7 @@ public:
     }
 
     bool IsAsset() const {
-        return out.scriptPubKey.IsAssetScript();
+        return out.scriptPubKey.IsAssetScript(false);
     }
 
     size_t DynamicMemoryUsage() const {

@@ -1799,7 +1799,8 @@ bool CAssetTransfer::IsValid(std::string& strError) const
     return true;
 }
 
-bool CAssetTransfer::ContextualCheckAgainstVerifyString(CAssetsCache *assetCache, const std::string& address, std::string& strError) const
+bool CAssetTransfer::ContextualCheckAgainstVerifyString(CAssetsCache *assetCache, const std::string& address,
+                                                       std::string& strError, bool assetAuthActive) const
 {
     // Get the verifier string
     CNullAssetTxVerifierString verifier;
@@ -1809,7 +1810,7 @@ bool CAssetTransfer::ContextualCheckAgainstVerifyString(CAssetsCache *assetCache
         return false;
     }
 
-    if (!ContextualCheckVerifierString(assetCache, verifier.verifier_string, address, strError))
+    if (!ContextualCheckVerifierString(assetCache, verifier.verifier_string, address, strError, nullptr, assetAuthActive))
         return false;
 
     return true;
@@ -2065,7 +2066,11 @@ AssetAuthWrap ClassifyAssetAuthWrap(const CScript& scriptPubKey, const CScript& 
     while (pc < scriptSig.end()) {
         if (!scriptSig.GetOp(pc, opcode, vch))
             return AssetAuthWrap::None;
-        if (opcode > OP_PUSHDATA4)
+        if (opcode == OP_1NEGATE)
+            vch = CScriptNum(-1).getvch();
+        else if (opcode >= OP_1 && opcode <= OP_16)
+            vch = CScriptNum(CScript::DecodeOP_N(opcode)).getvch();
+        else if (opcode > OP_PUSHDATA4)
             return AssetAuthWrap::None;
         pushes.push_back(vch);
     }
@@ -2123,7 +2128,8 @@ bool AssetAuthSpendNeedsOwnerRules(const CTransaction& tx, const CCoinsViewCache
     return false;
 }
 
-bool CheckTxAssetAuthInputs(const CTransaction& tx, const CCoinsViewCache& inputs, std::string& strError, std::vector<CAssetAuthInputInfo>* vInfoRet)
+bool CheckTxAssetAuthInputs(const CTransaction& tx, const CCoinsViewCache& inputs, std::string& strError, std::vector<CAssetAuthInputInfo>* vInfoRet,
+                            int pqAssetActivationHeight)
 {
     strError = "";
 
@@ -2232,10 +2238,16 @@ bool CheckTxAssetAuthInputs(const CTransaction& tx, const CCoinsViewCache& input
                 pending.strOwnerAssetHeld = strAssetHeld;
                 pending.preimage = wrapped;
                 vPending.push_back(pending);
-            } else if (!strAssetHeld.empty() && coin.out.scriptPubKey.IsAssetAuthAuthorizerScript()) {
-                // Owner assets from a P2PKH input are authorization roots.
-                // A prefix that does not execute CHECKSIG is not one.
-                setValidAuthorizers.insert(strAssetHeld);
+            } else if (!strAssetHeld.empty()) {
+                const CScript& script = coin.out.scriptPubKey;
+                uint256 program;
+                // CheckTxPQAssets requires the matching native witness-v2 input
+                // for this coin. That input commits to the whole transaction.
+                const bool pqProtected = pqAssetActivationHeight >= 0 &&
+                    coin.nHeight >= static_cast<uint32_t>(pqAssetActivationHeight) &&
+                    !script.empty() && script[0] == OP_1 && GetPQAssetProgram(script, program);
+                if (script.IsAssetAuthAuthorizerScript() || pqProtected)
+                    setValidAuthorizers.insert(strAssetHeld);
             }
         }
     }
@@ -6027,6 +6039,22 @@ bool CAssetsCache::CheckForAddressQualifier(const std::string &qualifier_name, c
 }
 
 
+static std::string LegacyAddressForAssetAuth(const CTxDestination& destination)
+{
+    const CAssetAuthID* assetAuth = boost::get<CAssetAuthID>(&destination);
+    return assetAuth ? EncodeDestination(CKeyID(*assetAuth)) : std::string();
+}
+
+bool CAssetsCache::CheckForAssetSpendRestriction(const std::string& name, const CTxDestination& destination,
+                                                 bool assetAuthActive)
+{
+    const std::string legacy = LegacyAddressForAssetAuth(destination);
+    if (!legacy.empty() && CheckForAddressRestriction(name, legacy, true))
+        return true;
+    return (assetAuthActive || legacy.empty()) &&
+        CheckForAddressRestriction(name, EncodeDestination(destination), true);
+}
+
 bool CAssetsCache::CheckForAddressRestriction(const std::string &restricted_name, const std::string& address, bool fSkipTempCache)
 {
     if (fSkipTempCache && pVerifyDBPreBlockCache)
@@ -6453,7 +6481,8 @@ bool ContextualCheckVerifierAssetTxOut(const CTxOut& txout, CAssetsCache* assetC
     return true;
 }
 
-bool ContextualCheckVerifierString(CAssetsCache* cache, const std::string& verifier, const std::string& check_address, std::string& strError, ErrorReport* errorReport)
+bool ContextualCheckVerifierString(CAssetsCache* cache, const std::string& verifier, const std::string& check_address, std::string& strError, ErrorReport* errorReport,
+                                   bool assetAuthActive)
 {
     // If verifier is set to true, return true
     if (verifier == "true")
@@ -6486,12 +6515,16 @@ bool ContextualCheckVerifierString(CAssetsCache* cache, const std::string& verif
     // Create an object that stores if an address contains a qualifier
     LibBoolEE::Vals vals;
 
-    // Add the qualifiers into the vals object
+    // A P2AH-prefixed asset used the legacy address before bit 14.
+    // Once active, tags against either spelling apply to the P2AH destination.
+    const std::string legacy = LegacyAddressForAssetAuth(DecodeDestination(check_address));
     for (auto qualifier : setFoundQualifiers) {
         std::string search = QUALIFIER_CHAR + qualifier;
 
         // Check to see if the address contains the qualifier
-        bool has_qualifier = cache->CheckForAddressQualifier(search, check_address, true);
+        const bool has_qualifier =
+            (!legacy.empty() && cache->CheckForAddressQualifier(search, legacy, true)) ||
+            ((assetAuthActive || legacy.empty()) && cache->CheckForAddressQualifier(search, check_address, true));
 
         // Add the true or false value into the vals
         vals.insert(std::make_pair(qualifier, has_qualifier));
@@ -6588,7 +6621,8 @@ bool ContextualCheckTransferAsset(CAssetsCache* assetCache, const CAssetTransfer
 
 
         std::string strError = "";
-        if (!transfer.ContextualCheckAgainstVerifyString(assetCache, address, strError)) {
+        if (!transfer.ContextualCheckAgainstVerifyString(assetCache, address, strError,
+                pAssetContext ? pAssetContext->fAssetAuthDeployed : AreAssetAuthDeployed())) {
             error("%s : %s", __func__, strError);
             return false;
         }
@@ -6839,7 +6873,8 @@ bool ContextualCheckReissueAsset(CAssetsCache* assetCache, const CReissueAsset& 
             if (fNotFound) {
                 CNullAssetTxVerifierString current_verifier;
                 if (assetCache->GetAssetVerifierStringIfExists(reissue_asset.strName, current_verifier)) {
-                    if (!ContextualCheckVerifierString(assetCache, current_verifier.verifier_string, strAddress, strError))
+                    if (!ContextualCheckVerifierString(assetCache, current_verifier.verifier_string, strAddress, strError, nullptr,
+                            pAssetContext ? pAssetContext->fAssetAuthDeployed : AreAssetAuthDeployed()))
                         return false;
                 } else {
                     // This should happen, but if it does. The wallet needs to shutdown,
@@ -6849,7 +6884,8 @@ bool ContextualCheckReissueAsset(CAssetsCache* assetCache, const CReissueAsset& 
                     return false;
                 }
             } else {
-                if (!ContextualCheckVerifierString(assetCache, new_verifier.verifier_string, strAddress, strError))
+                if (!ContextualCheckVerifierString(assetCache, new_verifier.verifier_string, strAddress, strError, nullptr,
+                        pAssetContext ? pAssetContext->fAssetAuthDeployed : AreAssetAuthDeployed()))
                     return false;
             }
         }

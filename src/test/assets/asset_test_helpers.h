@@ -30,7 +30,6 @@ inline void ActivateAllAssetFeaturesForTest()
     SetMineableAssetsActive(true);
     SetEnforcedValues(true);
     SetEnforcedCoinbase(true);
-    SetTransferOverflow(true);
     SetTransferScriptsSizeActive(true);
     fAssetIndex = true;
 }

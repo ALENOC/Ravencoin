@@ -371,6 +371,12 @@ BOOST_AUTO_TEST_CASE(mineable_extension_cost_prime_to_nth_one)
     BOOST_CHECK_EQUAL(cost, static_cast<CAmount>(remaining) * 6 * MINEABLE_COST_PER_PERIOD);
 }
 
+BOOST_AUTO_TEST_CASE(mineable_extension_cost_respects_money_range)
+{
+    const CMineableSchedule schedule = MakeSchedule("ROOTCOST", 3000000 * COIN, COIN, 10080);
+    BOOST_CHECK_EQUAL(CalculateMineableExtensionCost(schedule, 0, 1), MAX_MONEY);
+}
+
 BOOST_AUTO_TEST_CASE(mineable_extension_cost_compatible_nth_free)
 {
     CMineableSchedule s = MakeSchedule("ROOTE", 1000 * COIN, 100 * COIN, 10);
@@ -1357,4 +1363,3 @@ BOOST_AUTO_TEST_CASE(mineable_reissue_without_asset_index)
 }
 
 BOOST_AUTO_TEST_SUITE_END()
-

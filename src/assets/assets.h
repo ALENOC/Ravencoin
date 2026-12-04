@@ -332,6 +332,8 @@ public :
 
     //! Return true if the address is marked as frozen
     bool CheckForAddressRestriction(const std::string &restricted_name, const std::string& address, bool fSkipTempCache = false);
+    bool CheckForAssetSpendRestriction(const std::string& name, const CTxDestination& destination,
+                                       bool assetAuthActive);
 
     //! Return true if the restricted asset is globally freezing trading
     bool CheckForGlobalRestriction(const std::string &restricted_name, bool fSkipTempCache = false);
@@ -501,7 +503,8 @@ struct CAssetAuthInputInfo {
 //! assets must move through the transaction (be present in inputs, from key-protected
 //! inputs or from already-authorized P2AH inputs). Used by both consensus validation
 //! (Consensus::CheckTxAssets) and the verifyassetauth RPC so they can never disagree
-bool CheckTxAssetAuthInputs(const CTransaction& tx, const CCoinsViewCache& inputs, std::string& strError, std::vector<CAssetAuthInputInfo>* vInfoRet = nullptr);
+bool CheckTxAssetAuthInputs(const CTransaction& tx, const CCoinsViewCache& inputs, std::string& strError, std::vector<CAssetAuthInputInfo>* vInfoRet = nullptr,
+                            int pqAssetActivationHeight = -1);
 
 //! True when a strict (post-activation) native or P2SH-wrapped P2AH input is spent.
 bool AssetAuthSpendNeedsOwnerRules(const CTransaction& tx, const CCoinsViewCache& inputs, bool fAssetAuthDeployed);
@@ -655,7 +658,8 @@ bool CheckReissueAsset(const CReissueAsset& asset, std::string& strError);
 bool ContextualCheckNullAssetTxOut(const CTxOut& txout, CAssetsCache* assetCache, std::string& strError, std::vector<std::pair<std::string, CNullAssetTxData>>* myNullAssetData, bool fAssetAuthDeployed);
 bool ContextualCheckGlobalAssetTxOut(const CTxOut& txout, CAssetsCache* assetCache, std::string& strError);
 bool ContextualCheckVerifierAssetTxOut(const CTxOut& txout, CAssetsCache* assetCache, std::string& strError);
-bool ContextualCheckVerifierString(CAssetsCache* cache, const std::string& verifier, const std::string& check_address, std::string& strError, ErrorReport* errorReport = nullptr);
+bool ContextualCheckVerifierString(CAssetsCache* cache, const std::string& verifier, const std::string& check_address, std::string& strError, ErrorReport* errorReport = nullptr,
+                                   bool assetAuthActive = true);
 bool ContextualCheckNewAsset(CAssetsCache* assetCache, const CNewAsset& asset, std::string& strError, bool fCheckMempool = false, const TxAssetDeploymentContext* pAssetContext = nullptr);
 bool ContextualCheckTransferAsset(CAssetsCache* assetCache, const CAssetTransfer& transfer, const std::string& address, std::string& strError, const TxAssetDeploymentContext* pAssetContext = nullptr);
 bool ContextualCheckReissueAsset(CAssetsCache* assetCache, const CReissueAsset& reissue_asset, std::string& strError, const CTransaction& tx, const TxAssetDeploymentContext* pAssetContext = nullptr);

@@ -395,7 +395,7 @@ BOOST_FIXTURE_TEST_SUITE(versionbits_tests, TestingSetup)
         const auto &rules = params.vDeployments[deployment];
 
         BOOST_CHECK_EQUAL(rules.bit, 12);
-        BOOST_CHECK_EQUAL(rules.nStartTime, 1814400000LL); // July 1, 2027 00:00 UTC
+        BOOST_CHECK_EQUAL(rules.nStartTime, 1798761600LL); // January 1, 2027 00:00 UTC
         BOOST_CHECK_EQUAL(rules.nTimeout, 1861920000LL); // January 1, 2029 00:00 UTC
         BOOST_CHECK_EQUAL(rules.nOverrideRuleChangeActivationThreshold, 1714);
         BOOST_CHECK_EQUAL(rules.nOverrideMinerConfirmationWindow, 2016);

@@ -55,8 +55,8 @@ void CheckRestrictedAssetTransferInputs(const CWalletTx& transaction, const std:
 
 
                     if (IsAssetNameAnRestricted(data.assetName)) {
-                        if (passets->CheckForAddressRestriction(data.assetName, EncodeDestination(data.destination),
-                                                                true)) {
+                        if (passets->CheckForAssetSpendRestriction(data.assetName, data.destination,
+                                                                   AreAssetAuthDeployed())) {
                             throw JSONRPCError(RPC_INVALID_PARAMETER, std::string(
                                     _("Restricted asset transfer from address that has been frozen")));
                         }

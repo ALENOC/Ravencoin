@@ -2,8 +2,15 @@
 
 Status: Draft (feature branch `feature/mineable-assets` on 2miners/Ravencoin v4.8.0)
 
-Activation: BIP9 deployment `mineable_assets` (bit 12). Intended to activate after
-consensus stabilizes (post-4.8.0) and alongside future work such as `p2sh-protocol-update`.
+Activation: BIP9 deployment `mineable_assets` (bit 15). The combined mainnet
+candidate requires 1,714 signals in a window of 2,016 blocks.
+
+This is a hard fork. Older nodes can reject blocks containing coinbase asset
+claims. Before signaling, coordinate compatible upgrades with miners, pools,
+exchanges and other validating operators. The signaling threshold does not
+provide replay protection for transactions valid on both sides of a split.
+Record operator readiness and review the response to a split before publishing
+activation guidance.
 
 ## Summary
 

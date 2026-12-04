@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # P2AH + restricted asset integration (typed null-data tags/freeze).
 # Exercises qualifier tags, restricted transfers, freeze, and spendassetauth custody.
+from test_framework.address import keyhash_to_p2pkh
 from test_framework.test_framework import RavenTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error
 
@@ -46,13 +47,16 @@ class AssetAuthRestrictedP2AHTest(RavenTestFramework):
         n0.generate(1)
         self.sync_all()
 
-        p2ah = n0.addassetauthaddress(1, [base + "!"])['address']
+        custody = n0.addassetauthaddress(1, [base + "!"])
+        p2ah = custody['address']
         n0.transfer(base + "!", 1, p2ah)
         n0.generate(1)
         self.sync_all()
 
-        # Typed null-data: tag the P2AH custody address
-        n0.addtagtoaddress(qual, p2ah)
+        # A qualifier recorded for the legacy address also applies to the
+        # corresponding P2AH address.
+        legacy = keyhash_to_p2pkh(bytes.fromhex(custody['hash'])[::-1])
+        n0.addtagtoaddress(qual, legacy)
         n0.generate(1)
         self.sync_all()
 

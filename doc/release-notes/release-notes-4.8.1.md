@@ -26,8 +26,8 @@ follow a different chain once a newly allowed block appears.
 
 | Rule | Value |
 |------|-------|
-| Bit 12 STARTED threshold | Median time past reaches 2027-07-01 00:00 UTC (1814400000) at a window boundary |
-| Timeout | 2029-01-01 00:00 UTC (1861920000), 18 months after start |
+| Bit 12 STARTED threshold | Median time past reaches 2027-01-01 00:00 UTC (1798761600) at a window boundary |
+| Timeout | 2029-01-01 00:00 UTC (1861920000), two years after start |
 | Signaling threshold | At least 1714 of 2016 blocks in one STARTED window |
 | Lock-in | One complete LOCKED_IN window follows a successful signaling window |
 | Activation | ACTIVE begins at the following window boundary, at height `H12` |
@@ -97,7 +97,7 @@ uses ML-DSA-44 without an ECDSA signature. Existing classical outputs
 are not converted by activation.
 
 The separate bit-13 mainnet deployment is scheduled to start no earlier
-than 2029-01-01 00:00 UTC by median time past, with a 1714/2016 threshold
+than 2027-01-01 00:00 UTC by median time past, with a 1714/2016 threshold
 and 2030-07-01 timeout. It cannot enforce its PQ-only asset rule until
 bit 12 and the transfer-script deployment on bit 8 are ACTIVE. Once all
 three deployments are ACTIVE, newly created asset and owner-token outputs

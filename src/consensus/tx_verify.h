@@ -37,6 +37,7 @@ struct TxAssetDeploymentContext {
     // which keeps the Core 4.8.x interpretation of the affected scripts.
     bool fAssetAuthDeployed;
     bool fMineableAssetsDeployed;
+    int pqAssetActivationHeight = -1;
 };
 
 /** Structural checks; candidate-block prechecks defer deployment-sensitive asset rules. */

@@ -3392,7 +3392,7 @@ void CWallet::AvailableCoinsAll(std::vector<COutput>& vCoins, std::map<std::stri
                         continue;
 
                     if (IsAssetNameAnRestricted(output_data.assetName)) {
-                        if (passets->CheckForAddressRestriction(output_data.assetName, address, true)) {
+                        if (passets->CheckForAssetSpendRestriction(output_data.assetName, output_data.destination, AreAssetAuthDeployed())) {
                             continue;
                         }
                     }

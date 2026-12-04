@@ -665,9 +665,9 @@ public:
 
     /** RVN START */
     enum class txnouttype;
-    bool IsAssetScript(int& nType, bool& fIsOwner, int& nStartingIndex) const;
-    bool IsAssetScript(int& nType, bool& fIsOwner) const;
-    bool IsAssetScript() const;
+    bool IsAssetScript(int& nType, bool& fIsOwner, int& nStartingIndex, bool includeMineable = true) const;
+    bool IsAssetScript(int& nType, bool& fIsOwner, bool includeMineable = true) const;
+    bool IsAssetScript(bool includeMineable = true) const;
     bool IsNewAsset() const;
     bool IsOwnerAsset() const;
     bool IsReissueAsset() const;

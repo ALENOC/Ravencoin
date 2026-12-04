@@ -187,8 +187,8 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TRANSFER_OVERFLOW].nOverrideMinerConfirmationWindow = 2016;
         consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].bit = 15;
         consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].nStartTime = 1803859200; // 2027-03-01 00:00:00 UTC
-        consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].nTimeout = 1861852799; // UTC: Sun Jan 1 2029 23:59:59
-        consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].nOverrideRuleChangeActivationThreshold = 1411;
+        consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].nTimeout = 1861852799; // 2028-12-31 05:19:59 UTC
+        consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].nOverrideRuleChangeActivationThreshold = 1714; // Approx 85% of 2016
         consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].nOverrideMinerConfirmationWindow = 2016;
 
         // RIP-25: ML-DSA-44 witness-v2 deployment (historical DEPLOYMENT_PQ_HYBRID enum name retained)
@@ -204,8 +204,7 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ_ASSETS].nOverrideRuleChangeActivationThreshold = 1714;
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ_ASSETS].nOverrideMinerConfirmationWindow = 2016;
         consensus.nPQHybridEnabled = false;
-        // P2AH (pay-to-asset-hash) is NOT scheduled for mainnet activation.
-        // The start time is set far in the future so the deployment can never start signalling.
+        // P2AH (pay-to-asset-hash) mainnet signaling window.
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].bit = 14;
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nStartTime = 1801440000LL; // 2027-02-01 00:00:00 UTC
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nTimeout = 1832976000LL; // 2028-02-01 00:00:00 UTC

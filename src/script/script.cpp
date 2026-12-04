@@ -228,21 +228,20 @@ bool CScript::IsPayToScriptHash() const
 }
 
 /** RVN START */
-bool CScript::IsAssetScript() const
+bool CScript::IsAssetScript(bool includeMineable) const
 {
     int nType = 0;
     bool isOwner = false;
-    int start = 0;
-    return IsAssetScript(nType, isOwner, start);
+    return IsAssetScript(nType, isOwner, includeMineable);
 }
 
-bool CScript::IsAssetScript(int& nType, bool& isOwner) const
+bool CScript::IsAssetScript(int& nType, bool& isOwner, bool includeMineable) const
 {
     int start = 0;
-    return IsAssetScript(nType, isOwner, start);
+    return IsAssetScript(nType, isOwner, start, includeMineable);
 }
 
-bool CScript::IsAssetScript(int& nType, bool& fIsOwner, int& nStartingIndex) const
+bool CScript::IsAssetScript(int& nType, bool& fIsOwner, int& nStartingIndex, bool includeMineable) const
 {
     if (this->size() > 31) {
         if ((*this)[25] == OP_RVN_ASSET) { // OP_RVN_ASSET is always in the 25 index of the script if it exists
@@ -274,10 +273,10 @@ bool CScript::IsAssetScript(int& nType, bool& fIsOwner, int& nStartingIndex) con
                 } else if ((*this)[index] == RVN_R) {
                     nType = TX_REISSUE_ASSET;
                     return true;
-                } else if ((*this)[index] == RVN_M) {
+                } else if (includeMineable && (*this)[index] == RVN_M) {
                     nType = TX_ISSUE_MINEABLE;
                     return true;
-                } else if ((*this)[index] == RVN_E) {
+                } else if (includeMineable && (*this)[index] == RVN_E) {
                     nType = TX_REISSUE_MINEABLE;
                     return true;
                 }
