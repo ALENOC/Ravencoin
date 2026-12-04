@@ -3123,14 +3123,14 @@ UniValue getmineableaccrual(const JSONRPCRequest& request)
     if (!IsMineableAssetName(asset_name))
         throw JSONRPCError(RPC_INVALID_PARAMETER, "asset must use & prefix");
 
-    if (!pmineabledb)
+    if (!pmineablecache)
         throw JSONRPCError(RPC_INTERNAL_ERROR, "mineable database unavailable");
 
     LOCK(cs_main);
     const int height = chainActive.Height();
 
     CMineableAccrualInfo info;
-    if (!GetMineableAccrualForAsset(asset_name, height, *pmineabledb, info))
+    if (!GetMineableAccrualForAsset(asset_name, height, *pmineablecache, info))
         throw JSONRPCError(RPC_INVALID_PARAMETER, "no active mineable schedule for asset");
 
     UniValue ret(UniValue::VOBJ);

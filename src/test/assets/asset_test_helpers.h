@@ -35,6 +35,52 @@ inline void ActivateAllAssetFeaturesForTest()
     fAssetIndex = true;
 }
 
+/**
+ * Reach real BIP9 activation of the asset deployments on a unit-test chain.
+ *
+ * ConnectBlock reads the deployment state of each block's parent, so the
+ * Set*Active switches above only cover mempool and RPC paths. This shortens
+ * the regtest windows of the asset deployments to 4 blocks (the next
+ * fixture's SelectParams restores the defaults) and mines signalling blocks
+ * until all of them are active. The RIP-25 PQ deployments keep their windows.
+ */
+inline void ActivateAssetDeploymentsOnChain(TestChain100Setup& chain, bool fMineable = true)
+{
+    ActivateAllAssetFeaturesForTest();
+
+    const Consensus::DeploymentPos assetDeployments[] = {
+        Consensus::DEPLOYMENT_ASSETS,
+        Consensus::DEPLOYMENT_MSG_REST_ASSETS,
+        Consensus::DEPLOYMENT_TRANSFER_SCRIPT_SIZE,
+        Consensus::DEPLOYMENT_ENFORCE_VALUE,
+        Consensus::DEPLOYMENT_COINBASE_ASSETS,
+        Consensus::DEPLOYMENT_TRANSFER_OVERFLOW,
+        Consensus::DEPLOYMENT_P2AH,
+        // Left at its regtest window when !fMineable, so it stays inactive.
+        fMineable ? Consensus::DEPLOYMENT_MINEABLE_ASSETS : Consensus::DEPLOYMENT_P2AH,
+    };
+    Consensus::Params& consensus = const_cast<Consensus::Params&>(GetParams().GetConsensus());
+    for (const auto pos : assetDeployments) {
+        consensus.vDeployments[pos].nOverrideMinerConfirmationWindow = 4;
+        consensus.vDeployments[pos].nOverrideRuleChangeActivationThreshold = 3;
+    }
+
+    const CScript coinbaseScript = CScript() << ToByteVector(chain.coinbaseKey.GetPubKey()) << OP_CHECKSIG;
+    for (int i = 0; i <= 16; ++i) {
+        bool fAllActive = true;
+        {
+            LOCK(cs_main);
+            versionbitscache.Clear();
+            for (const auto pos : assetDeployments)
+                fAllActive &= VersionBitsState(chainActive.Tip(), consensus, pos, versionbitscache) == THRESHOLD_ACTIVE;
+        }
+        if (fAllActive)
+            return;
+        chain.coinbaseTxns.push_back(*chain.CreateAndProcessBlock({}, coinbaseScript).vtx[0]);
+    }
+    throw std::runtime_error("asset deployments did not activate on the test chain");
+}
+
 inline CScript MinerP2PKHScript(const CKey& key)
 {
     return GetScriptForDestination(key.GetPubKey().GetID());
@@ -314,16 +360,25 @@ struct AssetChainHelper
 
     CMutableTransaction BuildIssueMineableTx(const CIssueMineable& issue)
     {
+        // Opening a schedule moves the root owner token, like a reissue.
+        const CMutableTransaction ownerPrev = ownerSourceTx.at(issue.strRootAsset);
         CMutableTransaction tx;
+        tx.vin.emplace_back(ownerOutpoints.at(issue.strRootAsset));
         AppendCoinbaseInput(tx);
         const CAmount burn = CalculateMineableIssuanceCost(issue);
         tx.vout.emplace_back(burn, GetScriptForDestination(
             DecodeDestination(GetParams().IssueAssetBurnAddress())));
         tx.vout.emplace_back(50 * COIN, miner);
+        CAssetTransfer ownerReturn(issue.strRootAsset + OWNER_TAG, OWNER_ASSET_AMOUNT);
+        CScript ownerScript = miner;
+        ownerReturn.ConstructTransaction(ownerScript);
+        tx.vout.emplace_back(0, ownerScript);
         CScript mineScript = miner;
         issue.ConstructTransaction(mineScript);
         tx.vout.emplace_back(0, mineScript);
-        SignPrevout(tx, 0, chain.coinbaseTxns[nextCoinbase - 1]);
+        SignPrevout(tx, 0, ownerPrev);
+        SignPrevout(tx, 1, chain.coinbaseTxns[nextCoinbase - 1]);
+        RememberOwner(issue.strRootAsset, tx, 2);
         return tx;
     }
 
@@ -374,7 +429,7 @@ struct AssetChainHelper
     void ClaimMineable(const std::string& mineableAsset)
     {
         CMineableSchedule live;
-        pmineabledb->ReadSchedule(mineableAsset, live);
+        pmineablecache->ReadSchedule(mineableAsset, live);
         live.UpdateMaturity(chainActive.Height() + 1);
         const CAmount amt = live.GetAccruedAmount();
         if (amt <= 0)
