@@ -1612,18 +1612,18 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
             // properly commits to the scriptPubKey in the inputs view of that
             // transaction).
             /** RVN START - Pay-to-asset-hash (P2AH) */
-            // If this transaction spends any P2AH input, every signature in the transaction
-            // must commit to the whole transaction with SIGHASH_ALL. P2AH inputs carry no
-            // signature, so the transaction is only bound by the other inputs' signatures
-            // F-01/F-02: the caller supplies the deployment state for its
-            // context (tip for mempool, parent block for block validation).
-            if (fAssetAuthSighashActive) {
+            // Owner-token inputs that authorize a post-activation P2AH spend
+            // must sign with SIGHASH_ALL. Other inputs keep the caller's flags.
+            // The script cache stores one flag word for the whole transaction,
+            // so a per-input flag bypasses that cache.
+            bool fPerInputSighash = false;
+            std::vector<uint8_t> vAuthorizer(tx.vin.size(), 0);
+            if (fAssetAuthSighashActive && AssetAuthSpendNeedsOwnerRules(tx, inputs, fAssetAuthSighashActive)) {
+                fPerInputSighash = true;
                 for (unsigned int i = 0; i < tx.vin.size(); i++) {
                     const Coin& coin = inputs.AccessCoin(tx.vin[i].prevout);
-                    if (!coin.IsSpent() && coin.out.scriptPubKey.IsAssetAuthScript()) {
-                        flags |= SCRIPT_VERIFY_REQUIRE_SIGHASH_ALL;
-                        break;
-                    }
+                    if (IsAssetAuthAuthorizerCoin(coin))
+                        vAuthorizer[i] = 1;
                 }
             }
             /** RVN END */
@@ -1634,7 +1634,7 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
             static_assert(55 - sizeof(flags) - 32 >= 128/8, "Want at least 128 bits of nonce for script execution cache");
             CSHA256().Write(scriptExecutionCacheNonce.begin(), 55 - sizeof(flags) - 32).Write(tx.GetWitnessHash().begin(), 32).Write((unsigned char*)&flags, sizeof(flags)).Finalize(hashCacheEntry.begin());
             AssertLockHeld(cs_main); //TODO: Remove this requirement by making CuckooCache not require external locks
-            if (scriptExecutionCache.contains(hashCacheEntry, !cacheFullScriptStore)) {
+            if (!fPerInputSighash && scriptExecutionCache.contains(hashCacheEntry, !cacheFullScriptStore)) {
                 return true;
             }
 
@@ -1649,13 +1649,17 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
                 // failures through additional data in, eg, the coins being
                 // spent being checked as a part of CScriptCheck.
 
+                unsigned int inputFlags = flags;
+                if (fPerInputSighash && vAuthorizer[i])
+                    inputFlags |= SCRIPT_VERIFY_REQUIRE_SIGHASH_ALL;
+
                 // Verify signature
-                CScriptCheck check(coin.out, tx, i, flags, cacheSigStore, &txdata);
+                CScriptCheck check(coin.out, tx, i, inputFlags, cacheSigStore, &txdata);
                 if (pvChecks) {
                     pvChecks->push_back(CScriptCheck());
                     check.swap(pvChecks->back());
                 } else if (!check()) {
-                    if (flags & STANDARD_NOT_MANDATORY_VERIFY_FLAGS) {
+                    if (inputFlags & STANDARD_NOT_MANDATORY_VERIFY_FLAGS) {
                         // Check whether the failure was caused by a
                         // non-mandatory script verification check, such as
                         // non-standard DER encodings or non-null dummy
@@ -1663,7 +1667,7 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
                         // avoid splitting the network between upgraded and
                         // non-upgraded nodes.
                         CScriptCheck check2(coin.out, tx, i,
-                                flags & ~STANDARD_NOT_MANDATORY_VERIFY_FLAGS, cacheSigStore, &txdata);
+                                inputFlags & ~STANDARD_NOT_MANDATORY_VERIFY_FLAGS, cacheSigStore, &txdata);
                         if (check2())
                             return state.Invalid(false, REJECT_NONSTANDARD, strprintf("non-mandatory-script-verify-flag (%s)", ScriptErrorString(check.GetScriptError())));
                     }
@@ -1679,7 +1683,7 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
                 }
             }
 
-            if (cacheFullScriptStore && !pvChecks) {
+            if (cacheFullScriptStore && !pvChecks && !fPerInputSighash) {
                 // We executed all of the provided scripts, and were told to
                 // cache the result. Do so now.
                 scriptExecutionCache.insert(hashCacheEntry);
@@ -5941,6 +5945,28 @@ bool AreAssetAuthDeployedAt(const CBlockIndex* pindexPrev)
         return false;
     LOCK(cs_main);
     return VersionBitsState(pindexPrev, GetParams().GetConsensus(), Consensus::DEPLOYMENT_P2AH, versionbitscache) == THRESHOLD_ACTIVE;
+}
+
+bool AssetAuthCoinPredatesActivation(const Coin& coin)
+{
+    // Mempool coins are created under the tip rule. Creation is rejected from
+    // the mempool before activation, so they do not keep the legacy spend.
+    if (coin.nHeight == MEMPOOL_HEIGHT)
+        return false;
+    const CBlockIndex* pprev = nullptr;
+    {
+        LOCK(cs_main);
+        // A height this chain cannot prove was pre-activation stays under the
+        // strict rule. Failing closed is what keeps a missing index from
+        // turning a post-activation output back into a hashlock.
+        if (chainActive.Tip() == nullptr || (int)coin.nHeight > chainActive.Height())
+            return false;
+        CBlockIndex* pindex = chainActive[coin.nHeight];
+        if (pindex == nullptr)
+            return false;
+        pprev = pindex->pprev;
+    }
+    return !AreAssetAuthDeployedAt(pprev);
 }
 
 bool AreAssetsDeployedAt(const CBlockIndex* pindexPrev)

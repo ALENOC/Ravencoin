@@ -111,13 +111,13 @@ enum
     //
             SCRIPT_VERIFY_WITNESS_PUBKEYTYPE = (1U << 15),
 
-    // All ECDSA signatures in the transaction must use exactly SIGHASH_ALL
-    // (no SIGHASH_NONE, SIGHASH_SINGLE or SIGHASH_ANYONECANPAY).
+    // This signature must use exactly SIGHASH_ALL (no SIGHASH_NONE,
+    // SIGHASH_SINGLE, or SIGHASH_ANYONECANPAY).
     //
-    // Used for transactions spending pay-to-asset-hash (P2AH) inputs: P2AH inputs carry
-    // no signature of their own, so the transaction's integrity comes entirely from the
-    // signatures on the other (authorizing) inputs. Those signatures must commit to the
-    // whole transaction, otherwise a miner could rewrite the outputs and steal P2AH value.
+    // Applied only to the key-protected owner inputs that authorize a
+    // post-activation pay-to-asset-hash spend. Those signatures have to
+    // commit to every input and output. Other inputs in the same transaction
+    // keep their own sighash type.
             SCRIPT_VERIFY_REQUIRE_SIGHASH_ALL = (1U << 16),
 };
 

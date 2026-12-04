@@ -680,6 +680,9 @@ public:
     bool IsPayToAssetAuthHash() const;
     /** Pay-to-asset-hash base script with or without asset transfer data appended after it */
     bool IsAssetAuthScript() const;
+    /** P2PKH prefix with OP_RVN_ASSET at index 25. The spend executes
+     *  OP_CHECKSIG, and GetOp treats every later byte as data. */
+    bool IsAssetAuthAuthorizerScript() const;
     /** RVN END */
 
     /** Used for obsolete pay-to-pubkey addresses indexing. */

@@ -1042,6 +1042,7 @@ class AssetAuthStressTest(RavenTestFramework):
             start_height, end_height, end_height - start_height, self.run_id))
 
         if self.persistent_dir:
+            assert end_height > start_height
             self._save_chain_height(end_height)
 
 

@@ -1954,7 +1954,11 @@ UniValue signrawtransaction(const JSONRPCRequest& request)
                 if (prevOut.exists("amount")) {
                     newcoin.out.nValue = AmountFromValue(find_value(prevOut, "amount"));
                 }
-                newcoin.nHeight = 1;
+                // Keep the chain height. A placeholder height of 1 made every
+                // supplied prevout look pre-activation, so the signer skipped
+                // the authorizer SIGHASH_ALL rule. An unknown prevout fails
+                // closed to the strict rule.
+                newcoin.nHeight = coin.IsSpent() ? MEMPOOL_HEIGHT : coin.nHeight;
                 view.AddCoin(out, std::move(newcoin), true);
             }
 
@@ -2027,20 +2031,19 @@ UniValue signrawtransaction(const JSONRPCRequest& request)
 
     bool fHashSingle = ((nHashType & ~SIGHASH_ANYONECANPAY) == SIGHASH_SINGLE);
 
-    /** RVN START - F-08: consensus requires exact SIGHASH_ALL on every signature
-     *  of a transaction that spends any P2AH input. Enforce that at the RPC
-     *  boundary and during the completion verification instead of returning a
-     *  "complete" transaction that consensus will reject. */
-    bool fHasP2AHPrevout = false;
-    for (unsigned int i = 0; i < mtx.vin.size(); i++) {
-        if (view.AccessCoin(mtx.vin[i].prevout).out.scriptPubKey.IsAssetAuthScript()) {
-            fHasP2AHPrevout = true;
-            break;
+    /** RVN START - F-08: an authorizer input of a post-activation P2AH spend
+     *  must sign with exact SIGHASH_ALL. Other inputs keep the requested
+     *  sighash. Enforce that here so the RPC does not return a transaction
+     *  consensus will reject. */
+    const CTransaction txSighash(mtx);
+    const bool fNeedsOwnerRules = AssetAuthSpendNeedsOwnerRules(txSighash, view, AreAssetAuthDeployed());
+    if (fNeedsOwnerRules && nHashType != SIGHASH_ALL) {
+        for (unsigned int i = 0; i < mtx.vin.size(); i++) {
+            if (IsAssetAuthAuthorizerCoin(view.AccessCoin(mtx.vin[i].prevout)))
+                throw JSONRPCError(RPC_INVALID_PARAMETER,
+                                   "P2AH (pay-to-asset-hash) authorizers require SIGHASH_ALL signatures");
         }
     }
-    if (fHasP2AHPrevout && nHashType != SIGHASH_ALL)
-        throw JSONRPCError(RPC_INVALID_PARAMETER,
-                           "P2AH (pay-to-asset-hash) inputs require SIGHASH_ALL signatures");
     /** RVN END */
 
     // Script verification errors
@@ -2071,7 +2074,7 @@ UniValue signrawtransaction(const JSONRPCRequest& request)
         ScriptError serror = SCRIPT_ERR_OK;
         unsigned int nCompleteFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
         /** RVN START - F-08 */
-        if (fHasP2AHPrevout)
+        if (fNeedsOwnerRules && IsAssetAuthAuthorizerCoin(coin))
             nCompleteFlags |= SCRIPT_VERIFY_REQUIRE_SIGHASH_ALL;
         /** RVN END */
         if (!VerifyScript(txin.scriptSig, prevPubKey, &txin.scriptWitness, nCompleteFlags, TransactionSignatureChecker(&txConst, i, amount), &serror)) {

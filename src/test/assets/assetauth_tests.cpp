@@ -15,6 +15,8 @@
 #include <consensus/validation.h>
 #include <consensus/tx_verify.h>
 #include <validation.h>
+#include <chain.h>
+#include <txmempool.h>
 #include <undo.h>
 #include <arith_uint256.h>
 #include <keystore.h>
@@ -886,6 +888,189 @@ BOOST_FIXTURE_TEST_SUITE(assetauth_tests, BasicTestingSetup)
                                    "scaling looks worse than linear-ish: " << tPrev << "ms -> " << ms << "ms");
             tPrev = std::max(ms, 0.05);
         }
+    }
+
+    BOOST_AUTO_TEST_CASE(authorizer_requires_checksig_prefix_test)
+    {
+        SelectParams(CBaseChainParams::MAIN);
+        CAssetAuthPreimage preimage = MakePreimage(1, {"ALPHA!"});
+        CCoinsView view;
+        CCoinsViewCache coins(&view);
+        COutPoint p2ahOutpoint = AddCoin(coins, MakeP2AHScript(preimage), 50 * COIN, 11);
+
+        CScript weak;
+        for (int i = 0; i < 24; ++i)
+            weak << OP_NOP;
+        weak << OP_TRUE;
+        BOOST_CHECK_EQUAL(weak.size(), 25u);
+        CAssetTransfer ownerTransfer("ALPHA!", OWNER_ASSET_AMOUNT);
+        ownerTransfer.ConstructTransaction(weak);
+        BOOST_CHECK(weak.IsAssetScript());
+        BOOST_CHECK(!weak.IsAssetAuthAuthorizerScript());
+        COutPoint ownerOutpoint = AddCoin(coins, weak, 0, 12);
+
+        CMutableTransaction mutTx;
+        CTxIn p2ahIn;
+        p2ahIn.prevout = p2ahOutpoint;
+        p2ahIn.scriptSig = MakeP2AHScriptSig(preimage);
+        mutTx.vin.push_back(p2ahIn);
+        CTxIn ownerIn;
+        ownerIn.prevout = ownerOutpoint;
+        mutTx.vin.push_back(ownerIn);
+        CScript ownerOut = MakeKeyScript();
+        ownerTransfer.ConstructTransaction(ownerOut);
+        mutTx.vout.push_back(CTxOut(0, ownerOut));
+        mutTx.vout.push_back(CTxOut(50 * COIN, MakeKeyScript()));
+
+        std::string strError;
+        BOOST_CHECK(!CheckTxAssetAuthInputs(CTransaction(mutTx), coins, strError));
+        BOOST_CHECK_EQUAL(strError, "bad-txns-assetauth-insufficient-owner-movement");
+    }
+
+    BOOST_AUTO_TEST_CASE(p2sh_wrapped_assetauth_requires_owner_test)
+    {
+        SelectParams(CBaseChainParams::MAIN);
+        CAssetAuthPreimage preimage = MakePreimage(1, {"ALPHA!"});
+        CScript redeem = MakeP2AHScript(preimage);
+        CScript p2sh = GetScriptForDestination(CScriptID(redeem));
+        CCoinsView view;
+        CCoinsViewCache coins(&view);
+        uint256 hash = uint256S("0505050505050505050505050505050505050505050505050505050505050505");
+        COutPoint outpoint(hash, 0);
+        coins.AddCoin(outpoint, Coin(CTxOut(50 * COIN, p2sh), MEMPOOL_HEIGHT, false), true);
+
+        CMutableTransaction mutTx;
+        CTxIn in;
+        in.prevout = outpoint;
+        in.scriptSig = MakeP2AHScriptSig(preimage);
+        in.scriptSig << std::vector<unsigned char>(redeem.begin(), redeem.end());
+        mutTx.vin.push_back(in);
+        mutTx.vout.push_back(CTxOut(50 * COIN, MakeKeyScript()));
+
+        std::string strError;
+        CValidationState state;
+        std::vector<std::pair<std::string, uint256>> reissue;
+        BOOST_CHECK(!Consensus::CheckTxAssets(CTransaction(mutTx), state, coins, nullptr, false, reissue, true,
+                                              nullptr, 0, nullptr, true));
+        BOOST_CHECK(!CheckTxAssetAuthInputs(CTransaction(mutTx), coins, strError));
+        BOOST_CHECK_EQUAL(strError, "bad-txns-assetauth-insufficient-owner-movement");
+
+        CScript ownerScript = MakeKeyScript();
+        CAssetTransfer ownerTransfer("ALPHA!", OWNER_ASSET_AMOUNT);
+        ownerTransfer.ConstructTransaction(ownerScript);
+        COutPoint ownerOutpoint = AddCoin(coins, ownerScript, 0, 13);
+        CTxIn ownerIn;
+        ownerIn.prevout = ownerOutpoint;
+        mutTx.vin.push_back(ownerIn);
+        CScript ownerOut = MakeKeyScript();
+        ownerTransfer.ConstructTransaction(ownerOut);
+        mutTx.vout.push_back(CTxOut(0, ownerOut));
+        BOOST_CHECK_MESSAGE(CheckTxAssetAuthInputs(CTransaction(mutTx), coins, strError), strError);
+    }
+
+    BOOST_AUTO_TEST_CASE(preactivation_coin_keeps_hashlock_test)
+    {
+        SelectParams(CBaseChainParams::MAIN);
+        LOCK(cs_main);
+        CBlockIndex* saved = chainActive.Tip();
+        CBlockIndex* b0 = new CBlockIndex();
+        b0->nHeight = 0;
+        b0->nTime = 0;
+        b0->nVersion = 4;
+        b0->phashBlock = new uint256(uint256S("0606060606060606060606060606060606060606060606060606060606060606"));
+        b0->BuildSkip();
+        CBlockIndex* b1 = new CBlockIndex();
+        b1->nHeight = 1;
+        b1->nTime = 0;
+        b1->nVersion = 4;
+        b1->pprev = b0;
+        b1->phashBlock = new uint256(uint256S("0707070707070707070707070707070707070707070707070707070707070707"));
+        b1->BuildSkip();
+        chainActive.SetTip(b1);
+
+        CAssetAuthPreimage preimage = MakePreimage(1, {"UNIT!"});
+        CScript p2ahScript = MakeP2AHScript(preimage);
+        CCoinsView view;
+        CCoinsViewCache coins(&view);
+        COutPoint outpoint(uint256S("0808080808080808080808080808080808080808080808080808080808080808"), 0);
+        coins.AddCoin(outpoint, Coin(CTxOut(1 * COIN, p2ahScript), 1, false), true);
+
+        CMutableTransaction mutTx;
+        CTxIn in;
+        in.prevout = outpoint;
+        in.scriptSig = MakeP2AHScriptSig(preimage);
+        mutTx.vin.push_back(in);
+        mutTx.vout.push_back(CTxOut(1 * COIN, MakeKeyScript()));
+        std::string strError;
+        BOOST_CHECK_MESSAGE(CheckTxAssetAuthInputs(CTransaction(mutTx), coins, strError),
+                            "output created before activation keeps the hashlock: " + strError);
+
+        COutPoint memOut(uint256S("0909090909090909090909090909090909090909090909090909090909090909"), 0);
+        coins.AddCoin(memOut, Coin(CTxOut(1 * COIN, p2ahScript), MEMPOOL_HEIGHT, false), true);
+        CMutableTransaction memTx;
+        CTxIn memIn;
+        memIn.prevout = memOut;
+        memIn.scriptSig = MakeP2AHScriptSig(preimage);
+        memTx.vin.push_back(memIn);
+        memTx.vout.push_back(CTxOut(1 * COIN, MakeKeyScript()));
+        BOOST_CHECK(!CheckTxAssetAuthInputs(CTransaction(memTx), coins, strError));
+        BOOST_CHECK_EQUAL(strError, "bad-txns-assetauth-insufficient-owner-movement");
+
+        chainActive.SetTip(saved);
+    }
+
+    BOOST_AUTO_TEST_CASE(authorizer_requires_asset_marker_after_checksig_test)
+    {
+        SelectParams(CBaseChainParams::MAIN);
+        CScript ownerScript = MakeKeyScript();
+        CAssetTransfer ownerTransfer("ALPHA!", OWNER_ASSET_AMOUNT);
+        ownerTransfer.ConstructTransaction(ownerScript);
+        BOOST_CHECK(ownerScript.IsAssetAuthAuthorizerScript());
+
+        // The byte after CHECKSIG has to be the asset marker. Anything else
+        // is not an authorization root, even when the first 25 bytes are P2PKH.
+        CScript shifted = ownerScript;
+        shifted[25] = OP_TRUE;
+        BOOST_CHECK(!shifted.IsAssetAuthAuthorizerScript());
+    }
+
+    BOOST_AUTO_TEST_CASE(p2sh_wrapped_assetauth_extra_push_requires_owner_test)
+    {
+        SelectParams(CBaseChainParams::MAIN);
+        CAssetAuthPreimage preimage = MakePreimage(1, {"ALPHA!"});
+        CScript redeem = MakeP2AHScript(preimage);
+        CScript p2sh = GetScriptForDestination(CScriptID(redeem));
+        CCoinsView view;
+        CCoinsViewCache coins(&view);
+        uint256 hash = uint256S("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a");
+        COutPoint outpoint(hash, 0);
+        coins.AddCoin(outpoint, Coin(CTxOut(50 * COIN, p2sh), MEMPOOL_HEIGHT, false), true);
+
+        CMutableTransaction mutTx;
+        CTxIn in;
+        in.prevout = outpoint;
+        in.scriptSig << std::vector<unsigned char>(1, 0x11);
+        in.scriptSig += MakeP2AHScriptSig(preimage);
+        in.scriptSig << std::vector<unsigned char>(redeem.begin(), redeem.end());
+        mutTx.vin.push_back(in);
+        mutTx.vout.push_back(CTxOut(50 * COIN, MakeKeyScript()));
+
+        std::string strError;
+        BOOST_CHECK(!CheckTxAssetAuthInputs(CTransaction(mutTx), coins, strError));
+        BOOST_CHECK_EQUAL(strError, "bad-txns-assetauth-insufficient-owner-movement");
+
+        CScript ownerScript = MakeKeyScript();
+        CAssetTransfer ownerTransfer("ALPHA!", OWNER_ASSET_AMOUNT);
+        ownerTransfer.ConstructTransaction(ownerScript);
+        BOOST_CHECK(ownerScript.IsAssetAuthAuthorizerScript());
+        COutPoint ownerOutpoint = AddCoin(coins, ownerScript, 0, 17);
+        CTxIn ownerIn;
+        ownerIn.prevout = ownerOutpoint;
+        mutTx.vin.push_back(ownerIn);
+        CScript ownerOut = MakeKeyScript();
+        ownerTransfer.ConstructTransaction(ownerOut);
+        mutTx.vout.push_back(CTxOut(0, ownerOut));
+        BOOST_CHECK_MESSAGE(CheckTxAssetAuthInputs(CTransaction(mutTx), coins, strError), strError);
     }
 
 BOOST_AUTO_TEST_SUITE_END()

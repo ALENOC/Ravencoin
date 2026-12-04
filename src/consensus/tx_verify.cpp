@@ -676,12 +676,12 @@ bool Consensus::CheckTxAssets(const CTransaction& tx, CValidationState& state, c
             }
         }
 
-        // F-01: before activation this script is an ordinary hashlock for legacy
-        // nodes. To keep block acceptance identical across versions, new nodes must
-        // NOT add rules to its spending before activation either. Authorization is
-        // enforced only once the deployment is active *for the context being
-        // validated* (tip for mempool, parent block for ConnectBlock).
-        if (fHasAssetAuthInput && fAssetAuthDeployed) {
+        // Before activation the script is an ordinary hashlock, so block
+        // acceptance stays the same for nodes that do not know this rule.
+        // Once the deployment is active, outputs created before activation
+        // keep that hashlock. Outputs created under the active rule need
+        // owner authorization. P2SH spends that reveal the same script do too.
+        if (fAssetAuthDeployed && (fHasAssetAuthInput || AssetAuthSpendNeedsOwnerRules(tx, inputs, fAssetAuthDeployed))) {
             std::string strAssetAuthError;
             if (!CheckTxAssetAuthInputs(tx, inputs, strAssetAuthError))
                 return state.DoS(100, false, REJECT_INVALID, strAssetAuthError, false, "", tx.GetHash());
@@ -707,9 +707,10 @@ bool Consensus::CheckTxAssets(const CTransaction& tx, CValidationState& state, c
             if (fIsAsset && !AreAssetsDeployed())
                 return state.DoS(100, false, REJECT_INVALID, "bad-txns-is-asset-and-asset-not-active");
 
-            // Reject the creation of P2AH outputs before the deployment is active. This is
-            // only enforced for mempool acceptance: blocks containing P2AH outputs are not
-            // rejected pre-activation to avoid splitting against miners who don't relay them
+            // Mempool policy rejects creating a P2AH output before activation.
+            // Blocks still accept that output so nodes that have not upgraded
+            // stay on the same chain. The spend of such an output stays the
+            // pre-activation hashlock after the deployment locks in.
             if (fCheckMempool && txout.scriptPubKey.IsAssetAuthScript() && !fAssetAuthDeployed)
                 return state.DoS(0, false, REJECT_NONSTANDARD, "bad-txns-assetauth-not-active", false, "", tx.GetHash());
 
@@ -719,7 +720,7 @@ bool Consensus::CheckTxAssets(const CTransaction& tx, CValidationState& state, c
                                      "bad-tx-null-asset-data-before-restricted-assets-activated");
 
                 if (txout.scriptPubKey.IsNullAssetTxDataScript()) {
-                    if (!ContextualCheckNullAssetTxOut(txout, assetCache, strError, myNullAssetData))
+                    if (!ContextualCheckNullAssetTxOut(txout, assetCache, strError, myNullAssetData, fAssetAuthDeployed))
                         return state.DoS(100, false, REJECT_INVALID, strError, false, "", tx.GetHash());
                 } else if (txout.scriptPubKey.IsNullGlobalRestrictionAssetTxDataScript()) {
                     if (!ContextualCheckGlobalAssetTxOut(txout, assetCache, strError))

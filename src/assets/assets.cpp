@@ -1849,6 +1849,84 @@ bool AssetAuthHashFromScript(const CScript& scriptPubKey, uint160& hashRet)
     return true;
 }
 
+namespace {
+
+enum class AssetAuthWrap {
+    None,
+    Ok,
+    Bad
+};
+
+AssetAuthWrap ClassifyAssetAuthWrap(const CScript& scriptPubKey, const CScript& scriptSig, CAssetAuthPreimage& preimage)
+{
+    if (!scriptPubKey.IsPayToScriptHash() || scriptPubKey.size() != 23)
+        return AssetAuthWrap::None;
+
+    std::vector<std::vector<unsigned char>> pushes;
+    CScript::const_iterator pc = scriptSig.begin();
+    opcodetype opcode;
+    std::vector<unsigned char> vch;
+    while (pc < scriptSig.end()) {
+        if (!scriptSig.GetOp(pc, opcode, vch))
+            return AssetAuthWrap::None;
+        if (opcode > OP_PUSHDATA4)
+            return AssetAuthWrap::None;
+        pushes.push_back(vch);
+    }
+    // BIP16 executes the last push. Extra pushes under it still leave the
+    // P2AH template hashing the item directly beneath the redeem script, so
+    // a dummy push must not hide the wrap.
+    if (pushes.size() < 2)
+        return AssetAuthWrap::None;
+
+    CScript redeem(pushes.back().begin(), pushes.back().end());
+    if (!redeem.IsAssetAuthScript())
+        return AssetAuthWrap::None;
+
+    uint160 redeemHash = Hash160(redeem.begin(), redeem.end());
+    uint160 committed(std::vector<unsigned char>(scriptPubKey.begin() + 2, scriptPubKey.begin() + 22));
+    if (redeemHash != committed)
+        return AssetAuthWrap::None;
+
+    std::string strDecodeError;
+    if (!AssetAuthPreimageStrictFromRaw(pushes[pushes.size() - 2], preimage, strDecodeError))
+        return AssetAuthWrap::Bad;
+    return AssetAuthWrap::Ok;
+}
+
+} // namespace
+
+bool ScriptSigWrapsAssetAuth(const CScript& scriptPubKey, const CScript& scriptSig)
+{
+    CAssetAuthPreimage preimage;
+    return ClassifyAssetAuthWrap(scriptPubKey, scriptSig, preimage) != AssetAuthWrap::None;
+}
+
+bool IsAssetAuthAuthorizerCoin(const Coin& coin)
+{
+    if (coin.IsSpent() || !coin.out.scriptPubKey.IsAssetAuthAuthorizerScript())
+        return false;
+    std::string strName;
+    CAmount nAmount = 0;
+    if (!GetAssetInfoFromScript(coin.out.scriptPubKey, strName, nAmount))
+        return false;
+    return IsAssetNameAnOwner(strName);
+}
+
+bool AssetAuthSpendNeedsOwnerRules(const CTransaction& tx, const CCoinsViewCache& inputs, bool fAssetAuthDeployed)
+{
+    if (!fAssetAuthDeployed || tx.IsCoinBase())
+        return false;
+    for (size_t i = 0; i < tx.vin.size(); i++) {
+        const Coin& coin = inputs.AccessCoin(tx.vin[i].prevout);
+        if (coin.IsSpent() || AssetAuthCoinPredatesActivation(coin))
+            continue;
+        if (coin.out.scriptPubKey.IsAssetAuthScript() || ScriptSigWrapsAssetAuth(coin.out.scriptPubKey, tx.vin[i].scriptSig))
+            return true;
+    }
+    return false;
+}
+
 bool CheckTxAssetAuthInputs(const CTransaction& tx, const CCoinsViewCache& inputs, std::string& strError, std::vector<CAssetAuthInputInfo>* vInfoRet)
 {
     strError = "";
@@ -1888,7 +1966,12 @@ bool CheckTxAssetAuthInputs(const CTransaction& tx, const CCoinsViewCache& input
             }
         }
 
-        if (coin.out.scriptPubKey.IsAssetAuthScript()) {
+        // A P2AH output created before activation stays a hashlock. That does
+        // not apply to ordinary owner-token inputs, which remain authorization
+        // roots. Heights this chain cannot place are not grandfathered.
+        const bool fPredates = AssetAuthCoinPredatesActivation(coin);
+
+        if (!fPredates && coin.out.scriptPubKey.IsAssetAuthScript()) {
             PendingInput pending;
             pending.nIndex = i;
             pending.fAuthorized = false;
@@ -1919,10 +2002,45 @@ bool CheckTxAssetAuthInputs(const CTransaction& tx, const CCoinsViewCache& input
 
             vPending.push_back(pending);
         } else {
-            // Owner assets entering the transaction from key-protected (non-P2AH) inputs
-            // are authorization roots
-            if (!strAssetHeld.empty())
+            CAssetAuthPreimage wrapped;
+            const AssetAuthWrap wrap = ClassifyAssetAuthWrap(coin.out.scriptPubKey, tx.vin[i].scriptSig, wrapped);
+            if (!fPredates && wrap == AssetAuthWrap::Bad) {
+                strError = "bad-txns-assetauth-bad-preimage";
+                return false;
+            }
+            if (!fPredates && wrap == AssetAuthWrap::Ok) {
+                CScript::const_iterator pc = tx.vin[i].scriptSig.begin();
+                opcodetype opcode;
+                std::vector<unsigned char> item;
+                std::vector<unsigned char> redeemBytes;
+                while (pc < tx.vin[i].scriptSig.end()) {
+                    if (!tx.vin[i].scriptSig.GetOp(pc, opcode, item)) {
+                        strError = "bad-txns-assetauth-bad-script";
+                        return false;
+                    }
+                    redeemBytes = item;
+                }
+                CScript redeem(redeemBytes.begin(), redeemBytes.end());
+                uint160 hashCommitted;
+                if (!AssetAuthHashFromScript(redeem, hashCommitted) || wrapped.GetHash() != hashCommitted) {
+                    strError = "bad-txns-assetauth-hash-mismatch";
+                    return false;
+                }
+                if (!wrapped.IsValid(strError)) {
+                    strError = "bad-txns-assetauth-bad-preimage";
+                    return false;
+                }
+                PendingInput pending;
+                pending.nIndex = i;
+                pending.fAuthorized = false;
+                pending.strOwnerAssetHeld = strAssetHeld;
+                pending.preimage = wrapped;
+                vPending.push_back(pending);
+            } else if (!strAssetHeld.empty() && coin.out.scriptPubKey.IsAssetAuthAuthorizerScript()) {
+                // Owner assets from a P2PKH input are authorization roots.
+                // A prefix that does not execute CHECKSIG is not one.
                 setValidAuthorizers.insert(strAssetHeld);
+            }
         }
     }
 
@@ -5442,7 +5560,7 @@ bool CheckVerifierAssetTxOut(const CTxOut& txout, std::string& strError)
     return true;
 }
 ///////////////
-bool ContextualCheckNullAssetTxOut(const CTxOut& txout, CAssetsCache* assetCache, std::string& strError, std::vector<std::pair<std::string, CNullAssetTxData>>* myNullAssetData)
+bool ContextualCheckNullAssetTxOut(const CTxOut& txout, CAssetsCache* assetCache, std::string& strError, std::vector<std::pair<std::string, CNullAssetTxData>>* myNullAssetData, bool fAssetAuthDeployed)
 {
     // Get the data from the script
     CNullAssetTxData data;
@@ -5452,7 +5570,7 @@ bool ContextualCheckNullAssetTxOut(const CTxOut& txout, CAssetsCache* assetCache
         return false;
     }
 
-    if (NullAssetDataScriptUsesTypedDestination(txout.scriptPubKey) && !AreAssetAuthDeployed()) {
+    if (NullAssetDataScriptUsesTypedDestination(txout.scriptPubKey) && !fAssetAuthDeployed) {
         strError = "bad-txns-null-asset-data-p2ah-before-assetauth-active";
         return false;
     }

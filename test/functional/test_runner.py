@@ -88,6 +88,7 @@ BASE_SCRIPTS= [
     'feature_assetauth.py',
     'feature_assetauth_fixes.py',
     'feature_assetauth_crossfix.py',
+    'feature_assetauth_restricted_p2ah.py',
     'feature_assetauth_stress.py',
     'feature_messaging.py',
     'feature_assets_reorg.py',

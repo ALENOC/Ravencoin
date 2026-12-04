@@ -37,7 +37,7 @@ mkdir -p "${P2AH_LOG_DIR}" "${P2AH_DATADIR}"
 exec 9>"${LOCK_FILE}"
 if ! flock -n 9; then
     echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) SKIP already running (lock ${LOCK_FILE})" | tee -a "${SUMMARY_LOG}"
-    exit 0
+    exit 1
 fi
 
 exec > >(tee -a "${RUN_LOG}") 2>&1

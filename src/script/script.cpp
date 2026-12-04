@@ -383,6 +383,23 @@ bool CScript::IsAssetAuthScript() const
             (*this)[23] == OP_EQUAL &&
             (*this)[24] == OP_NIP);
 }
+
+bool CScript::IsAssetAuthAuthorizerScript() const
+{
+    // Owner outputs are a P2PKH script with the asset payload at index 25.
+    // CHECKSIG is what binds the authorization to a signature. GetOp consumes
+    // every byte after OP_RVN_ASSET as data, so an opcode appended after the
+    // payload does not replace CHECKSIG's result. A prefix that succeeds
+    // without CHECKSIG, or a payload that does not start at that marker, is
+    // not an authorization root.
+    return (this->size() > 25 &&
+            (*this)[0] == OP_DUP &&
+            (*this)[1] == OP_HASH160 &&
+            (*this)[2] == 0x14 &&
+            (*this)[23] == OP_EQUALVERIFY &&
+            (*this)[24] == OP_CHECKSIG &&
+            (*this)[25] == OP_RVN_ASSET);
+}
 /** RVN END */
 
 bool CScript::IsPayToWitnessScriptHash() const
