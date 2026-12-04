@@ -73,11 +73,15 @@ class PQActivationReorgSigopsTest(RavenTestFramework):
         return tx
 
     def run_test(self):
-        config = configparser.ConfigParser()
-        config.read(self.options.configfile)
-        test_util.x16r_hash_cmd = os.path.join(
-            config['environment']['BUILDDIR'], 'src', 'test',
-            'test_raven_hash' + config['environment']['EXEEXT'])
+        if self.options.configfile:
+            config = configparser.ConfigParser()
+            config.read(self.options.configfile)
+            test_util.x16r_hash_cmd = os.path.join(
+                config['environment']['BUILDDIR'], 'src', 'test',
+                'test_raven_hash' + config['environment']['EXEEXT'])
+        else:
+            test_util.x16r_hash_cmd = os.path.normpath(os.path.join(
+                os.path.dirname(os.path.realpath(__file__)), '..', '..', 'src', 'test', 'test_raven_hash'))
 
         node = self.nodes[0]
         # Obtain the wallet key before switching regtest from its usual

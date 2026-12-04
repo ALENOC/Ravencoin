@@ -121,11 +121,15 @@ class PQAssetAnchorTest(RavenTestFramework):
         rollback_raw = node.gettransaction(rollback_txid)['hex']
         for txin in node.decoderawtransaction(rollback_raw)['vin']:
             assert node.gettxout(txin['txid'], txin['vout']) is not None
-        config = configparser.ConfigParser()
-        config.read(self.options.configfile)
-        test_util.x16r_hash_cmd = os.path.join(
-            config['environment']['BUILDDIR'], 'src', 'test',
-            'test_raven_hash' + config['environment']['EXEEXT'])
+        if self.options.configfile:
+            config = configparser.ConfigParser()
+            config.read(self.options.configfile)
+            test_util.x16r_hash_cmd = os.path.join(
+                config['environment']['BUILDDIR'], 'src', 'test',
+                'test_raven_hash' + config['environment']['EXEEXT'])
+        else:
+            test_util.x16r_hash_cmd = os.path.normpath(os.path.join(
+                os.path.dirname(os.path.realpath(__file__)), '..', '..', 'src', 'test', 'test_raven_hash'))
         parent_hash = node.getbestblockhash()
         block_time = node.getblockheader(parent_hash)['time'] + 1
         invalid_block = create_block(int(parent_hash, 16), create_coinbase(864), block_time)
