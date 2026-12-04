@@ -186,20 +186,20 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TRANSFER_OVERFLOW].nOverrideRuleChangeActivationThreshold = 1411; // Approx 70% of 2016
         consensus.vDeployments[Consensus::DEPLOYMENT_TRANSFER_OVERFLOW].nOverrideMinerConfirmationWindow = 2016;
         consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].bit = 15;
-        consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].nStartTime = 1814400000; // 2027-07-01 00:00:00 UTC, with native PQ
+        consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].nStartTime = 1803859200; // 2027-03-01 00:00:00 UTC
         consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].nTimeout = 1861852799; // UTC: Sun Jan 1 2029 23:59:59
         consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].nOverrideRuleChangeActivationThreshold = 1411;
         consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].nOverrideMinerConfirmationWindow = 2016;
 
         // RIP-25: ML-DSA-44 witness-v2 deployment (historical DEPLOYMENT_PQ_HYBRID enum name retained)
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ_HYBRID].bit = 12;
-        consensus.vDeployments[Consensus::DEPLOYMENT_PQ_HYBRID].nStartTime = 1814400000; // 2027-07-01 00:00:00 UTC
+        consensus.vDeployments[Consensus::DEPLOYMENT_PQ_HYBRID].nStartTime = 1798761600; // 2027-01-01 00:00:00 UTC
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ_HYBRID].nTimeout = 1861920000; // 2029-01-01 00:00:00 UTC
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ_HYBRID].nOverrideRuleChangeActivationThreshold = 1714; // Approx 85% of 2016
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ_HYBRID].nOverrideMinerConfirmationWindow = 2016;
         // RIP-25: PQ-only asset deployment
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ_ASSETS].bit = 13;
-        consensus.vDeployments[Consensus::DEPLOYMENT_PQ_ASSETS].nStartTime = 1814400000; // 2027-07-01 00:00:00 UTC, with native PQ
+        consensus.vDeployments[Consensus::DEPLOYMENT_PQ_ASSETS].nStartTime = 1798761600; // 2027-01-01 00:00:00 UTC
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ_ASSETS].nTimeout = 1909094400; // 2030-07-01 00:00:00 UTC
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ_ASSETS].nOverrideRuleChangeActivationThreshold = 1714;
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ_ASSETS].nOverrideMinerConfirmationWindow = 2016;
@@ -207,8 +207,8 @@ public:
         // P2AH (pay-to-asset-hash) is NOT scheduled for mainnet activation.
         // The start time is set far in the future so the deployment can never start signalling.
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].bit = 14;
-        consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nStartTime = 4102444800LL; // UTC: Jan 1 2100 - effectively never
-        consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nTimeout = 4133980800LL; // UTC: Jan 1 2101
+        consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nStartTime = 1801440000LL; // 2027-02-01 00:00:00 UTC
+        consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nTimeout = 1832976000LL; // 2028-02-01 00:00:00 UTC
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nOverrideRuleChangeActivationThreshold = 1714; // Approx 85% of 2016
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nOverrideMinerConfirmationWindow = 2016;
 
@@ -390,7 +390,7 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TRANSFER_OVERFLOW].nOverrideRuleChangeActivationThreshold = 1411; // Approx 70% of 2016
         consensus.vDeployments[Consensus::DEPLOYMENT_TRANSFER_OVERFLOW].nOverrideMinerConfirmationWindow = 2016;
         consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].bit = 15;
-        consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].nStartTime = 1830316801;
+        consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].nStartTime = 1767225600; // 2026-01-01 00:00:00 UTC
         consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].nTimeout = 1861852799;
         consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].nOverrideRuleChangeActivationThreshold = 1411;
         consensus.vDeployments[Consensus::DEPLOYMENT_MINEABLE_ASSETS].nOverrideMinerConfirmationWindow = 2016;
@@ -402,7 +402,7 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ_HYBRID].nOverrideRuleChangeActivationThreshold = 1310;
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ_HYBRID].nOverrideMinerConfirmationWindow = 2016;
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ_ASSETS].bit = 13;
-        consensus.vDeployments[Consensus::DEPLOYMENT_PQ_ASSETS].nStartTime = 1806537600; // 2027-04-01 00:00:00 UTC
+        consensus.vDeployments[Consensus::DEPLOYMENT_PQ_ASSETS].nStartTime = 1767225600; // 2026-01-01 00:00:00 UTC
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ_ASSETS].nTimeout = 1853971200; // 2028-10-01 00:00:00 UTC
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ_ASSETS].nOverrideRuleChangeActivationThreshold = 1310;
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ_ASSETS].nOverrideMinerConfirmationWindow = 2016;
@@ -410,7 +410,7 @@ public:
         // P2AH (pay-to-asset-hash) deployment on testnet
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].bit = 14;
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nStartTime = 1767290400; // UTC: Thu Jan 01 2026 18:00:00
-        consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nTimeout = 1798826400; // UTC: Fri Jan 01 2027 18:00:00
+        consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nTimeout = 1832976000; // 2028-02-01 00:00:00 UTC
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nOverrideRuleChangeActivationThreshold = 1310;
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nOverrideMinerConfirmationWindow = 2016;
 
