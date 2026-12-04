@@ -522,10 +522,11 @@ bool IsValidDestination(const CTxDestination& dest) {
 
 bool IsSupportedAssetDestination(const CTxDestination& dest)
 {
-    return boost::get<CKeyID>(&dest) != nullptr;
+    return boost::get<CKeyID>(&dest) != nullptr || boost::get<CAssetAuthID>(&dest) != nullptr;
 }
 
 bool IsSupportedNullAssetDestination(const CTxDestination& dest)
 {
-    return boost::get<CKeyID>(&dest) != nullptr || boost::get<CScriptID>(&dest) != nullptr;
+    return boost::get<CKeyID>(&dest) != nullptr || boost::get<CScriptID>(&dest) != nullptr ||
+           boost::get<CAssetAuthID>(&dest) != nullptr;
 }
