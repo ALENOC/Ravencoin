@@ -354,15 +354,33 @@ bool CScript::IsNullAsset() const
     return IsNullAssetTxDataScript() || IsNullGlobalRestrictionAssetTxDataScript() || IsNullAssetVerifierTxDataScript();
 }
 
+bool CScript::IsNullAsset(bool fTypedNullAssetData) const
+{
+    return IsNullAssetTxDataScript(fTypedNullAssetData) || IsNullGlobalRestrictionAssetTxDataScript() || IsNullAssetVerifierTxDataScript();
+}
+
 bool CScript::IsNullAssetTxDataScript() const
 {
-    if (this->size() <= 23 || (*this)[0] != OP_RVN_ASSET || (*this)[1] == OP_RESERVED)
-        return false;
-    // Legacy P2PKH/P2SH: OP_RVN_ASSET push20(hash)
-    if ((*this)[1] == 0x14)
-        return true;
-    // Typed null-data: push21(type || hash)
-    return (*this)[1] == 0x15 && this->size() > 22;
+    // Legacy P2PKH/P2SH form: OP_RVN_ASSET push20(hash). This is the only
+    // form Core 4.8.x interprets, so it stays the default classification.
+    return (this->size() > 23 &&
+            (*this)[0] == OP_RVN_ASSET &&
+            (*this)[1] == 0x14);
+}
+
+bool CScript::IsTypedNullAssetTxDataScript() const
+{
+    // Typed form: OP_RVN_ASSET push21(type || hash). Core 4.8.x relays and
+    // mines it as an opaque TX_RESTRICTED_ASSET_DATA output, so it carries
+    // meaning only where the caller holds an active P2AH deployment.
+    return (this->size() > 23 &&
+            (*this)[0] == OP_RVN_ASSET &&
+            (*this)[1] == 0x15);
+}
+
+bool CScript::IsNullAssetTxDataScript(bool fTypedNullAssetData) const
+{
+    return IsNullAssetTxDataScript() || (fTypedNullAssetData && IsTypedNullAssetTxDataScript());
 }
 
 bool CScript::IsNullGlobalRestrictionAssetTxDataScript() const

@@ -675,8 +675,11 @@ public:
     bool IsReissueMineableAsset() const;
     bool IsTransferAsset() const;
     bool IsAsset() const;
-    bool IsNullAsset() const; // Checks all three of the NULL Asset Tx types
-    bool IsNullAssetTxDataScript() const;
+    bool IsNullAsset() const; // Checks all three of the NULL Asset Tx types (legacy tag form only)
+    bool IsNullAsset(bool fTypedNullAssetData) const; // Also accepts the typed tag form when P2AH is active
+    bool IsNullAssetTxDataScript() const; // Legacy push20 tag form, the only one Core 4.8.x interprets
+    bool IsTypedNullAssetTxDataScript() const; // Typed push21 tag form, meaningful only after P2AH activation
+    bool IsNullAssetTxDataScript(bool fTypedNullAssetData) const;
     bool IsNullAssetVerifierTxDataScript() const;
     bool IsNullGlobalRestrictionAssetTxDataScript() const;
     /** Pay-to-asset-hash (P2AH): exact 25 byte base script that commits to a hash of owner asset names */

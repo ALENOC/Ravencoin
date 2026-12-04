@@ -32,6 +32,10 @@ struct TxAssetDeploymentContext {
     bool fAssetsDeployed;
     bool fMessagesDeployed;
     bool fRestrictedAssetsDeployed;
+    // Fields below default to false when a caller lists only the six above,
+    // which keeps the Core 4.8.x interpretation of the affected scripts.
+    bool fAssetAuthDeployed;
+    bool fMineableAssetsDeployed;
 };
 
 /** Structural checks; candidate-block prechecks defer deployment-sensitive asset rules. */
