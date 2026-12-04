@@ -156,16 +156,20 @@ BOOST_FIXTURE_TEST_SUITE(asset_tx_tests, BasicTestingSetup)
         const CKeyID p2pkh;
         const CScriptID p2sh;
         const WitnessV2PQDestination pq(uint256S("03"));
+        const CAssetAuthID p2ah;
 
         BOOST_CHECK(IsSupportedAssetDestination(p2pkh));
         BOOST_CHECK(!IsSupportedAssetDestination(p2sh));
         BOOST_CHECK(!IsSupportedAssetDestination(pq));
         BOOST_CHECK(!IsSupportedAssetDestination(CNoDestination()));
+        // P2AH addresses exist to hold assets.
+        BOOST_CHECK(IsSupportedAssetDestination(p2ah));
 
         BOOST_CHECK(IsSupportedNullAssetDestination(p2pkh));
         BOOST_CHECK(IsSupportedNullAssetDestination(p2sh));
         BOOST_CHECK(!IsSupportedNullAssetDestination(pq));
         BOOST_CHECK(!IsSupportedNullAssetDestination(CNoDestination()));
+        BOOST_CHECK(IsSupportedNullAssetDestination(p2ah));
     }
 
     BOOST_AUTO_TEST_CASE(pq_asset_envelope_is_not_witness_v2_test)
