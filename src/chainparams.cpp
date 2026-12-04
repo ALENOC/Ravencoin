@@ -169,7 +169,7 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TRANSFER_OVERFLOW].nOverrideMinerConfirmationWindow = 2016;
         // P2AH (pay-to-asset-hash) is NOT scheduled for mainnet activation.
         // The start time is set far in the future so the deployment can never start signalling.
-        consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].bit = 12;
+        consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].bit = 14;
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nStartTime = 4102444800LL; // UTC: Jan 1 2100 - effectively never
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nTimeout = 4133980800LL; // UTC: Jan 1 2101
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nOverrideRuleChangeActivationThreshold = 1714; // Approx 85% of 2016
@@ -348,7 +348,7 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TRANSFER_OVERFLOW].nOverrideRuleChangeActivationThreshold = 1411; // Approx 70% of 2016
         consensus.vDeployments[Consensus::DEPLOYMENT_TRANSFER_OVERFLOW].nOverrideMinerConfirmationWindow = 2016;
         // P2AH (pay-to-asset-hash) deployment on testnet
-        consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].bit = 12;
+        consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].bit = 14;
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nStartTime = 1767290400; // UTC: Thu Jan 01 2026 18:00:00
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nTimeout = 1798826400; // UTC: Fri Jan 01 2027 18:00:00
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nOverrideRuleChangeActivationThreshold = 1310;
@@ -581,7 +581,7 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TRANSFER_OVERFLOW].nOverrideRuleChangeActivationThreshold = 400;
         consensus.vDeployments[Consensus::DEPLOYMENT_TRANSFER_OVERFLOW].nOverrideMinerConfirmationWindow = 500;
         // P2AH (pay-to-asset-hash) deployment on regtest - always available for signalling
-        consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].bit = 12;
+        consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].bit = 14;
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nStartTime = 0;
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nTimeout = 999999999999ULL;
         consensus.vDeployments[Consensus::DEPLOYMENT_P2AH].nOverrideRuleChangeActivationThreshold = 108;
