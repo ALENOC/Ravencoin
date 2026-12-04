@@ -315,7 +315,7 @@ bool ApplyScheduleExtension(CMineableSchedule& schedule, CAmount nAddQty, int nN
     return true;
 }
 
-bool ContextualCheckReissueMineableSchedule(CAssetsCache* assetCache, CMineableAssetsDB& db,
+bool ContextualCheckReissueMineableSchedule(CAssetsCache* assetCache, CMineableAssetsView& db,
                                             const CReissueMineableSchedule& reissue,
                                             const std::string& address, std::string& strError)
 {
@@ -355,23 +355,16 @@ bool ContextualCheckReissueMineableSchedule(CAssetsCache* assetCache, CMineableA
         return false;
     }
 
-    if (assetCache && !address.empty()) {
-        const std::string ownerName = schedule.strRootAsset + OWNER_TAG;
-        // ConnectBlock hands this a fresh cache. The owner balance from the
-        // issue block lives on the flushed tip cache, so load it before reading.
-        GetBestAssetAddressAmount(*assetCache, ownerName, address);
-        const auto key = std::make_pair(ownerName, address);
-        if (!assetCache->mapAssetsAddressAmount.count(key) ||
-            assetCache->mapAssetsAddressAmount.at(key) < OWNER_ASSET_AMOUNT) {
-            strError = "bad-txns-mineable-reissue-not-owner";
-            return false;
-        }
-    }
-
+    // Ownership is proven by the transaction itself: VerifyReissueMineable
+    // requires a transfer of the root owner token and CheckTxAssets requires
+    // that token among the inputs. Reading the owner balance from the address
+    // index made validity depend on -assetindex.
+    (void)assetCache;
+    (void)address;
     return true;
 }
 
-bool ContextualCheckIssueMineable(CAssetsCache* assetCache, const CIssueMineable& issue,
+bool ContextualCheckIssueMineable(CAssetsCache* assetCache, CMineableAssetsView* view, const CIssueMineable& issue,
                                   const std::string& address, int nHeight, std::string& strError)
 {
     if (!CheckIssueMineable(issue, strError))
@@ -388,27 +381,60 @@ bool ContextualCheckIssueMineable(CAssetsCache* assetCache, const CIssueMineable
         return false;
     }
 
+    // One schedule per root. A second issuance used to overwrite the
+    // schedule and reset its minted and claimed counters, which minted past
+    // nMaxTotalQty. Extensions go through reissuemineable.
+    if (!view) {
+        strError = "bad-txns-mineable-no-schedule-view";
+        return false;
+    }
+    CMineableSchedule existing;
+    if (view->ReadSchedule(issue.strMineableAsset, existing) ||
+        assetCache->CheckIfAssetExists(issue.strMineableAsset)) {
+        strError = "bad-txns-mineable-schedule-exists";
+        return false;
+    }
+
     (void)address;
     (void)nHeight;
     return true;
 }
 
-static bool GetOwnerTokenHolder(const std::string& rootAsset, std::string& holderAddress)
+bool ContextualCheckReissueMineableTx(const CTransaction& tx, CMineableAssetsView& db, std::string& strError)
 {
-    if (!passetsdb)
+    CReissueMineableSchedule reissue;
+    std::string address;
+    if (!ReissueMineableFromTransaction(tx, reissue, address)) {
+        strError = "bad-txns-mineable-reissue-serialization-failed";
         return false;
-    std::vector<std::pair<std::string, CAmount>> holders;
-    int total = 0;
-    if (!passetsdb->AssetAddressDir(holders, total, true, rootAsset + OWNER_TAG, 0, 0))
+    }
+    if (!ContextualCheckReissueMineableSchedule(nullptr, db, reissue, address, strError))
         return false;
-    if (holders.empty())
+
+    CMineableSchedule schedule;
+    if (!db.ReadSchedule(reissue.strMineableAsset, schedule) || !schedule.fActive) {
+        strError = "bad-txns-mineable-reissue-unknown";
         return false;
-    holderAddress = holders[0].first;
+    }
+    const CAmount expectedBurn = CalculateMineableExtensionCost(schedule, reissue.nAddQty, reissue.nNewNthBlock);
+    if (expectedBurn > 0) {
+        const CScript burnScript = GetScriptForDestination(DecodeDestination(GetParams().IssueAssetBurnAddress()));
+        bool foundBurn = false;
+        for (const auto& out : tx.vout) {
+            if (out.scriptPubKey == burnScript && out.nValue == expectedBurn)
+                foundBurn = true;
+        }
+        if (!foundBurn) {
+            strError = "bad-txns-mineable-reissue-burn";
+            return false;
+        }
+    }
     return true;
 }
 
+
 bool RegisterMineableScheduleFromTx(const CTransaction& tx, int nHeight, const uint256& blockHash,
-                                    CMineableAssetsDB& db, CAssetsCache* assetsCache)
+                                    CMineableAssetsView& db, CAssetsCache* assetsCache)
 {
     CIssueMineable issue;
     std::string address;
@@ -433,9 +459,14 @@ bool RegisterMineableScheduleFromTx(const CTransaction& tx, int nHeight, const u
     schedule.fActive = true;
     schedule.fAllowExtension = issue.fAllowExtension;
     schedule.nMaxTotalQty = issue.nMaxTotalQty > 0 ? issue.nMaxTotalQty : issue.nTotalQty;
+    schedule.strFundAddress = address;
 
     if (!assetsCache)
         return false;
+
+    CMineableSchedule existing;
+    if (db.ReadSchedule(issue.strMineableAsset, existing))
+        return error("%s: mineable schedule %s already exists", __func__, issue.strMineableAsset);
 
     CNewAsset asset(issue.strMineableAsset, 0, issue.nUnits, 0, issue.nHasIPFS, issue.strIPFSHash);
     if (!assetsCache->CheckIfAssetExists(issue.strMineableAsset)) {
@@ -446,7 +477,7 @@ bool RegisterMineableScheduleFromTx(const CTransaction& tx, int nHeight, const u
     return db.WriteSchedule(schedule);
 }
 
-bool ExtendMineableScheduleFromTx(const CTransaction& tx, int nHeight, CMineableAssetsDB& db)
+bool ExtendMineableScheduleFromTx(const CTransaction& tx, int nHeight, CMineableAssetsView& db)
 {
     CReissueMineableSchedule reissue;
     std::string address;
@@ -463,6 +494,8 @@ bool ExtendMineableScheduleFromTx(const CTransaction& tx, int nHeight, CMineable
 
     if (!ApplyScheduleExtension(schedule, reissue.nAddQty, reissue.nNewNthBlock, strError))
         return false;
+    if (!address.empty())
+        schedule.strFundAddress = address;
 
     (void)nHeight;
     return db.WriteSchedule(schedule);
@@ -550,24 +583,24 @@ bool ReissueMineableFromTransaction(const CTransaction& tx, CReissueMineableSche
 
 bool IsMineableCoinbaseAssetOutput(const CTxOut& out, CAssetTransfer& transfer, std::string& address)
 {
-    if (!IsMineableAssetsDeployed())
-        return false;
+    // The caller checks the block-contextual deployment state.
     if (!TransferAssetFromScript(out.scriptPubKey, transfer, address))
         return false;
     return IsMineableAssetName(transfer.strName);
 }
 
-bool ProcessMineableMaturityAtHeight(int nHeight, CMineableAssetsDB& db)
+bool ProcessMineableMaturityAtHeight(int nHeight, CMineableAssetsView& db)
 {
-    if (!IsMineableAssetsDeployed())
-        return true;
-
+    // The caller checks the block-contextual deployment state.
     std::vector<CMineableSchedule> schedules;
     if (!db.ListSchedules(schedules))
         return false;
 
     for (auto& schedule : schedules) {
+        const int nBefore = schedule.nMaturedPeriods;
         schedule.UpdateMaturity(nHeight);
+        if (schedule.nMaturedPeriods == nBefore)
+            continue;
         if (!db.WriteSchedule(schedule))
             return false;
     }
@@ -575,7 +608,7 @@ bool ProcessMineableMaturityAtHeight(int nHeight, CMineableAssetsDB& db)
 }
 
 bool GetMineableAccrualForAsset(const std::string& assetName, int nHeight,
-                                CMineableAssetsDB& db, CMineableAccrualInfo& info)
+                                CMineableAssetsView& db, CMineableAccrualInfo& info)
 {
     CMineableSchedule schedule;
     if (!db.ReadSchedule(assetName, schedule) || !schedule.fActive)
@@ -592,11 +625,10 @@ bool GetMineableAccrualForAsset(const std::string& assetName, int nHeight,
 }
 
 bool ValidateMineableCoinbaseClaims(const CTransaction& coinbase, int nHeight,
-                                    CAssetsCache* assetCache, CMineableAssetsDB& db,
+                                    CAssetsCache* assetCache, CMineableAssetsView& db,
                                     CValidationState& state)
 {
-    if (!IsMineableAssetsDeployed())
-        return true;
+    // The caller checks the block-contextual deployment state.
     if (!coinbase.IsCoinBase())
         return state.DoS(100, false, REJECT_INVALID, "bad-mineable-not-coinbase");
 
@@ -616,12 +648,11 @@ bool ValidateMineableCoinbaseClaims(const CTransaction& coinbase, int nHeight,
 
         schedule.UpdateMaturity(nHeight);
         const CAmount expectedFund = schedule.GetAccruedFundAmount();
-        std::string ownerAddress;
-        if (expectedFund > 0 && !GetOwnerTokenHolder(schedule.strRootAsset, ownerAddress)) {
+        if (expectedFund > 0 && schedule.strFundAddress.empty()) {
             return state.DoS(100, false, REJECT_INVALID, "bad-mineable-owner-address");
         }
 
-        if (expectedFund > 0 && address == ownerAddress) {
+        if (expectedFund > 0 && address == schedule.strFundAddress) {
             fundByAsset[transfer.strName] += transfer.nAmount;
         } else {
             if (minerByAsset.count(transfer.strName)) {
@@ -665,11 +696,9 @@ bool ValidateMineableCoinbaseClaims(const CTransaction& coinbase, int nHeight,
 }
 
 bool ApplyMineableCoinbaseClaims(const CTransaction& coinbase, int nHeight,
-                                 CAssetsCache* assetCache, CMineableAssetsDB& db)
+                                 CAssetsCache* assetCache, CMineableAssetsView& db)
 {
-    if (!IsMineableAssetsDeployed())
-        return true;
-
+    // The caller checks the block-contextual deployment state.
     std::set<std::string> claimed;
 
     for (const auto& out : coinbase.vout) {
@@ -698,8 +727,7 @@ bool ApplyMineableCoinbaseClaims(const CTransaction& coinbase, int nHeight,
                 continue;
             if (t.strName != transfer.strName)
                 continue;
-            std::string ownerAddress;
-            if (schedule.GetAccruedFundAmount() > 0 && GetOwnerTokenHolder(schedule.strRootAsset, ownerAddress) && addr == ownerAddress)
+            if (schedule.GetAccruedFundAmount() > 0 && addr == schedule.strFundAddress)
                 continue;
             claimedMiner = t.nAmount;
             break;

@@ -1516,6 +1516,19 @@ bool CTransaction::IsIssueMineableAsset() const
     return false;
 }
 
+static bool TxTransfersOwnerToken(const CTransaction& tx, const std::string& rootAsset)
+{
+    for (const auto& out : tx.vout) {
+        CAssetTransfer transfer;
+        std::string transferAddress;
+        if (TransferAssetFromScript(out.scriptPubKey, transfer, transferAddress) &&
+            transfer.strName == rootAsset + OWNER_TAG && transfer.nAmount == OWNER_ASSET_AMOUNT) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool CTransaction::VerifyIssueMineable(std::string& strError) const
 {
     if (vout.size() < 2) {
@@ -1554,6 +1567,14 @@ bool CTransaction::VerifyIssueMineable(std::string& strError) const
     }
     if (!foundBurn) {
         strError = "bad-txns-mineable-burn";
+        return false;
+    }
+
+    // Only the holder of the root owner token may open a schedule for it.
+    // CheckTxAssets balances asset inputs and outputs, so this transfer
+    // proves the owner token was spent by the transaction.
+    if (!TxTransfersOwnerToken(*this, issue.strRootAsset)) {
+        strError = "bad-txns-mineable-issue-owner-outpoint-not-found";
         return false;
     }
     return true;
@@ -1596,44 +1617,11 @@ bool CTransaction::VerifyReissueMineable(std::string& strError) const
     if (!CheckReissueMineableSchedule(reissue, strError))
         return false;
 
-    if (!pmineabledb) {
-        strError = "bad-txns-mineable-reissue-no-db";
-        return false;
-    }
-
-    CMineableSchedule schedule;
-    if (!pmineabledb->ReadSchedule(reissue.strMineableAsset, schedule) || !schedule.fActive) {
-        strError = "bad-txns-mineable-reissue-unknown";
-        return false;
-    }
-
-    const CAmount expectedBurn = CalculateMineableExtensionCost(schedule, reissue.nAddQty, reissue.nNewNthBlock);
-    if (expectedBurn > 0) {
-        bool foundBurn = false;
-        for (const auto& out : vout) {
-            if (out.scriptPubKey == GetScriptForDestination(DecodeDestination(GetParams().IssueAssetBurnAddress()))) {
-                if (out.nValue == expectedBurn)
-                    foundBurn = true;
-            }
-        }
-        if (!foundBurn) {
-            strError = "bad-txns-mineable-reissue-burn";
-            return false;
-        }
-    }
-
-    bool fOwnerOutFound = false;
-    for (const auto& out : vout) {
-        CAssetTransfer transfer;
-        std::string transferAddress;
-        if (TransferAssetFromScript(out.scriptPubKey, transfer, transferAddress)) {
-            if (schedule.strRootAsset + OWNER_TAG == transfer.strName) {
-                fOwnerOutFound = true;
-                break;
-            }
-        }
-    }
-    if (!fOwnerOutFound) {
+    // The schedule and the burn it implies are checked against the block's
+    // mineable view in CheckTxAssets (ContextualCheckReissueMineableTx).
+    // Reading the tip database here made block validity depend on the tip.
+    if (!IsMineableAssetName(reissue.strMineableAsset) ||
+        !TxTransfersOwnerToken(*this, reissue.strMineableAsset.substr(1))) {
         strError = "bad-txns-mineable-reissue-owner-outpoint-not-found";
         return false;
     }
@@ -2424,6 +2412,11 @@ bool CAssetsCache::TrySpendCoin(const COutPoint& out, const CTxOut& txOut, const
                 assetName = reissue.strName;
                 nAmount = reissue.nAmount;
             }
+        } else if (nType == TX_ISSUE_MINEABLE || nType == TX_REISSUE_MINEABLE) {
+            // Mineable schedule data outputs carry no asset balance. Without
+            // this, spending one or disconnecting the block that created it
+            // failed, so a node could not reorg past a mineable issuance.
+            return true;
         }
     } else {
         // If it isn't an asset tx return true, we only fail if an error occurs
@@ -2510,6 +2503,9 @@ bool CAssetsCache::UndoAssetCoin(const Coin& coin, const COutPoint& out, const T
                         __func__, out.ToString());
             assetName = reissue.strName;
             nAmount = reissue.nAmount;
+        } else if (nType == TX_ISSUE_MINEABLE || nType == TX_REISSUE_MINEABLE) {
+            // Mineable schedule data outputs carry no asset balance.
+            return true;
         }
     }
 

@@ -131,6 +131,10 @@ CMutableTransaction MakeValidIssueMineableTx(const std::string& root, const CScr
     issue.nNthBlock = 5;
     issue.nUnits = 0;
     tx.vout.emplace_back(CalculateMineableIssuanceCost(issue), IssueMineableBurnScript());
+    CAssetTransfer ownerReturn(root + OWNER_TAG, OWNER_ASSET_AMOUNT);
+    CScript ownerScript = dest;
+    ownerReturn.ConstructTransaction(ownerScript);
+    tx.vout.emplace_back(0, ownerScript);
     CScript mineScript = dest;
     issue.ConstructTransaction(mineScript);
     tx.vout.emplace_back(0, mineScript);
@@ -248,7 +252,7 @@ BOOST_AUTO_TEST_CASE(verify_reissue_and_mineable_tx)
     sched.fAllowExtension = true;
     sched.nMaxTotalQty = 1000 * COIN;
     sched.fActive = true;
-    pmineabledb->WriteSchedule(sched);
+    pmineablecache->WriteSchedule(sched);
 
     CMutableTransaction mineIssue = MakeValidIssueMineableTx("MINE_ROOT", dest);
     BOOST_CHECK(CTransaction(mineIssue).VerifyIssueMineable(err));
@@ -391,7 +395,7 @@ BOOST_FIXTURE_TEST_SUITE(asset_regression_chain, TestChain100Setup)
 
 BOOST_AUTO_TEST_CASE(chain_issue_root_sub_unique_qualifier_restricted_msg_mineable)
 {
-    ActivateAllAssetFeaturesForTest();
+    ActivateAssetDeploymentsOnChain(*this);
     AssetChainHelper H(*this);
 
     const std::string root = H.NextName("ROOT");
@@ -435,14 +439,14 @@ BOOST_AUTO_TEST_CASE(chain_issue_root_sub_unique_qualifier_restricted_msg_mineab
     H.SubmitBlock(mineTx);
 
     CMineableSchedule mineSched;
-    BOOST_CHECK(pmineabledb->ReadSchedule(mine.strMineableAsset, mineSched));
+    BOOST_CHECK(pmineablecache->ReadSchedule(mine.strMineableAsset, mineSched));
     BOOST_CHECK(passets->CheckIfAssetExists(root));
     BOOST_CHECK(passets->CheckIfAssetExists("$" + root));
 }
 
 BOOST_AUTO_TEST_CASE(chain_reissue_and_transfer)
 {
-    ActivateAllAssetFeaturesForTest();
+    ActivateAssetDeploymentsOnChain(*this);
     AssetChainHelper H(*this);
     const std::string root = H.IssueRootOnChain(H.NextName("RIS"));
 
@@ -466,7 +470,7 @@ BOOST_AUTO_TEST_CASE(chain_reissue_and_transfer)
 
 BOOST_AUTO_TEST_CASE(chain_mineable_mine_claim)
 {
-    ActivateAllAssetFeaturesForTest();
+    ActivateAssetDeploymentsOnChain(*this);
     AssetChainHelper H(*this);
     const std::string root = H.IssueRootOnChain(H.NextName("MNE"));
     CIssueMineable issue;
@@ -483,7 +487,7 @@ BOOST_AUTO_TEST_CASE(chain_mineable_mine_claim)
     H.ClaimMineable(issue.strMineableAsset);
 
     CMineableSchedule s;
-    pmineabledb->ReadSchedule(issue.strMineableAsset, s);
+    pmineablecache->ReadSchedule(issue.strMineableAsset, s);
     BOOST_CHECK(s.nTotalMinted > 0);
 }
 
@@ -496,7 +500,7 @@ BOOST_FIXTURE_TEST_SUITE(asset_regression_stress, TestChain100Setup)
 
 BOOST_AUTO_TEST_CASE(stress_multi_type_regression_loop)
 {
-    ActivateAllAssetFeaturesForTest();
+    ActivateAssetDeploymentsOnChain(*this);
     AssetChainHelper H(*this);
     const int rounds = 6;
     int rootsIssued = 0;
@@ -545,7 +549,7 @@ BOOST_AUTO_TEST_CASE(stress_multi_type_regression_loop)
         H.ClaimMineable(mine.strMineableAsset);
 
         CMineableSchedule ms;
-        if (pmineabledb->ReadSchedule(mine.strMineableAsset, ms) && ms.nTotalMinted > 0)
+        if (pmineablecache->ReadSchedule(mine.strMineableAsset, ms) && ms.nTotalMinted > 0)
             ++mineableClaimed;
 
         if (mine.fAllowExtension) {
@@ -553,7 +557,7 @@ BOOST_AUTO_TEST_CASE(stress_multi_type_regression_loop)
             ext.strMineableAsset = mine.strMineableAsset;
             ext.nAddQty = 25 * COIN;
             CMineableSchedule sched;
-            pmineabledb->ReadSchedule(mine.strMineableAsset, sched);
+            pmineablecache->ReadSchedule(mine.strMineableAsset, sched);
             CMutableTransaction extTx = H.BuildReissueMineableTx(ext, sched);
             H.SubmitBlock(extTx);
         }
@@ -570,13 +574,13 @@ BOOST_AUTO_TEST_CASE(stress_multi_type_regression_loop)
     BOOST_CHECK(mineableClaimed >= rounds / 2);
 
     std::vector<CMineableSchedule> mineableSchedules;
-    pmineabledb->ListSchedules(mineableSchedules);
+    pmineablecache->ListSchedules(mineableSchedules);
     BOOST_CHECK(static_cast<int>(mineableSchedules.size()) >= rounds);
 }
 
 BOOST_AUTO_TEST_CASE(stress_restricted_lifecycle_cache)
 {
-    ActivateAllAssetFeaturesForTest();
+    ActivateAssetDeploymentsOnChain(*this);
     CAssetsCache& cache = *passets;
     const std::string restricted = "$STRESSREST";
     const std::string addr = GetParams().GlobalBurnAddress();
@@ -614,7 +618,7 @@ BOOST_AUTO_TEST_CASE(stress_restricted_lifecycle_cache)
 
 BOOST_AUTO_TEST_CASE(stress_verify_matrix_all_types_not_broken)
 {
-    ActivateAllAssetFeaturesForTest();
+    ActivateAssetDeploymentsOnChain(*this);
     const CScript dest = GetScriptForDestination(DecodeDestination(GetParams().GlobalBurnAddress()));
     std::string err;
 

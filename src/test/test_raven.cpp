@@ -87,6 +87,7 @@ TestingSetup::TestingSetup(const std::string &chainName) : BasicTestingSetup(cha
 
     passets = new CAssetsCache();
     pmineabledb = new CMineableAssetsDB(1 << 20, true, true);
+    pmineablecache = new CMineableAssetsCache(pmineabledb);
     passetsdb = new CAssetsDB(1 << 20, true, true);
     prestricteddb = new CRestrictedDB(1 << 20, true, true);
     {
@@ -117,6 +118,8 @@ TestingSetup::~TestingSetup()
     delete pcoinsdbview;
     delete pblocktree;
     delete passets;
+    delete pmineablecache;
+    pmineablecache = nullptr;
     delete pmineabledb;
     pmineabledb = nullptr;
     delete passetsdb;

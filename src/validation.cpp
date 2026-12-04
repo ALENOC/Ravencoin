@@ -1911,7 +1911,65 @@ int ApplyTxInUndo(Coin&& undo, CCoinsViewCache& view, const COutPoint& out, CAss
 
 /** Undo the effects of this block (with given index) on the UTXO set represented by coins.
  *  When FAILED is returned, view is left in an indeterminate state. */
-static DisconnectResult DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view, CAssetsCache* assetsCache = nullptr, bool ignoreAddressIndex = false, bool databaseMessaging = true)
+/** RVN START */
+/**
+ * Apply the mineable schedule effects of one connected transaction to the
+ * block's mineable layer: coinbase claims, schedule registration, schedule
+ * extension. Validation already happened in CheckTxAssets and
+ * ValidateMineableCoinbaseClaims, so a failure here means corrupt state.
+ */
+static bool ApplyMineableTxEffects(const CTransaction& tx, int nHeight, const uint256& blockHash,
+                                   CAssetsCache* assetsCache, CMineableAssetsView& mineableView, std::string& strReason)
+{
+    if (tx.IsCoinBase()) {
+        if (!ApplyMineableCoinbaseClaims(tx, nHeight, assetsCache, mineableView)) {
+            strReason = "bad-mineable-apply";
+            return false;
+        }
+    } else if (tx.IsIssueMineableAsset()) {
+        if (!RegisterMineableScheduleFromTx(tx, nHeight, blockHash, mineableView, assetsCache)) {
+            strReason = "bad-mineable-register";
+            return false;
+        }
+    } else if (tx.IsReissueMineableAsset()) {
+        if (!ExtendMineableScheduleFromTx(tx, nHeight, mineableView)) {
+            strReason = "bad-mineable-extend";
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Record the previous state of every schedule the block changed, then push the layer down. */
+static bool CommitMineableBlockLayer(CMineableAssetsCache& mineableLayer, const uint256& blockHash)
+{
+    if (!mineableLayer.IsDirty())
+        return true;
+    CMineableBlockUndo mineableUndo;
+    if (!mineableLayer.BuildUndo(mineableUndo))
+        return false;
+    if (!mineableLayer.WriteBlockUndo(blockHash, mineableUndo))
+        return false;
+    return mineableLayer.Flush();
+}
+
+/** Restore the schedules a block changed, from the undo record ConnectBlock stored. */
+static bool UndoMineableBlock(const uint256& blockHash, CMineableAssetsView& mineableView)
+{
+    CMineableBlockUndo mineableUndo;
+    if (!mineableView.ReadBlockUndo(blockHash, mineableUndo))
+        return true; // the block changed no schedule
+    for (const auto& item : mineableUndo.vSchedules) {
+        const bool ok = item.fExisted ? mineableView.WriteSchedule(item.schedule)
+                                      : mineableView.EraseSchedule(item.strMineableAsset);
+        if (!ok)
+            return false;
+    }
+    return mineableView.EraseBlockUndo(blockHash);
+}
+/** RVN END */
+
+static DisconnectResult DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view, CAssetsCache* assetsCache = nullptr, bool ignoreAddressIndex = false, bool databaseMessaging = true, CMineableAssetsView* mineableView = nullptr)
 {
     // R-01/F-05: block-contextual deployment state for every asset undo/index guard.
     const bool fAssetsDeployedCtx = AreAssetsDeployedAt(pindex->pprev);
@@ -2073,6 +2131,20 @@ static DisconnectResult DisconnectBlock(const CBlock& block, const CBlockIndex* 
 
         /** RVN START */
         if (assetContext.fAssetsDeployed) {
+            if (assetsCache && assetContext.fMineableAssetsDeployed && tx.IsIssueMineableAsset()) {
+                // RegisterMineableScheduleFromTx created the mineable asset.
+                CIssueMineable issue;
+                std::string strAddress;
+                if (!IssueMineableFromTransaction(tx, issue, strAddress)) {
+                    error("%s : Failed to get mineable issuance from transaction. TXID : %s", __func__, tx.GetHash().GetHex());
+                    return DISCONNECT_FAILED;
+                }
+                CNewAsset asset(issue.strMineableAsset, 0, issue.nUnits, 0, issue.nHasIPFS, issue.strIPFSHash);
+                if (assetsCache->ContainsAsset(asset.strName) && !assetsCache->RemoveNewAsset(asset, strAddress)) {
+                    error("%s : Failed to remove mineable asset. Asset Name : %s", __func__, asset.strName);
+                    return DISCONNECT_FAILED;
+                }
+            }
             if (assetsCache) {
                 if (tx.IsNewAsset()) {
                     // Remove the newly created asset
@@ -2376,6 +2448,14 @@ static DisconnectResult DisconnectBlock(const CBlock& block, const CBlockIndex* 
         }
     }
 
+
+    /** RVN START */
+    if (mineableView && assetContext.fMineableAssetsDeployed &&
+        !UndoMineableBlock(pindex->GetBlockHash(), *mineableView)) {
+        error("%s: failed to restore mineable schedules for %s", __func__, pindex->GetBlockHash().ToString());
+        return DISCONNECT_FAILED;
+    }
+    /** RVN END */
 
     // move best block pointer to prevout block
     view.SetBestBlock(pindex->pprev->GetBlockHash());
@@ -2840,7 +2920,8 @@ bool BackfillMyRestrictedIndex(const CChainParams& chainparams)
  *  Validity checks that depend on the UTXO set are also done; ConnectBlock()
  *  can fail if those validity checks fail (among other reasons). */
 static bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pindex,
-                  CCoinsViewCache& view, const CChainParams& chainparams, CAssetsCache* assetsCache = nullptr, bool fJustCheck = false, bool ignoreAddressIndex = false)
+                  CCoinsViewCache& view, const CChainParams& chainparams, CAssetsCache* assetsCache = nullptr, bool fJustCheck = false, bool ignoreAddressIndex = false,
+                  CMineableAssetsView* mineableBase = nullptr)
 {
     // R-01/F-05: block-contextual deployment state for consensus checks and index writers.
     const bool fAssetsDeployedCtx = AreAssetsDeployedAt(pindex->pprev);
@@ -2984,20 +3065,30 @@ static bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockInd
     std::set<CMessage> setMessages;
     std::vector<std::pair<std::string, CNullAssetTxData>> myNullAssetData;
 
-    if (IsMineableAssetsDeployed() && pmineabledb) {
-        if (!ProcessMineableMaturityAtHeight(pindex->nHeight, *pmineabledb)) {
+    /** RVN START */
+    // Mineable schedules change on a layer of their own. It is pushed into
+    // mineableBase only once the whole block connected, together with an
+    // undo record, so template checks and failed blocks leave no trace and
+    // DisconnectBlock can restore the previous schedules.
+    CMineableAssetsView* mineableTip = pmineablecache ? static_cast<CMineableAssetsView*>(pmineablecache)
+                                                      : static_cast<CMineableAssetsView*>(pmineabledb);
+    CMineableAssetsCache mineableLayer(mineableBase ? mineableBase : mineableTip);
+    const bool fMineableCtx = assetContext.fMineableAssetsDeployed && assetsCache && (mineableBase || mineableTip);
+    if (fMineableCtx) {
+        if (!ProcessMineableMaturityAtHeight(pindex->nHeight, mineableLayer)) {
             return state.DoS(100, error("%s: failed to process mineable maturity", __func__),
                              REJECT_INVALID, "bad-mineable-maturity");
         }
     }
+    /** RVN END */
 
     for (unsigned int i = 0; i < block.vtx.size(); i++)
     {
         const CTransaction &tx = *(block.vtx[i]);
         const uint256 txhash = tx.GetHash();
 
-        if (i == 0 && IsMineableAssetsDeployed() && pmineabledb && assetsCache) {
-            if (!ValidateMineableCoinbaseClaims(tx, pindex->nHeight, assetsCache, *pmineabledb, state)) {
+        if (i == 0 && fMineableCtx) {
+            if (!ValidateMineableCoinbaseClaims(tx, pindex->nHeight, assetsCache, mineableLayer, state)) {
                 return state.DoS(100, error("%s: invalid mineable coinbase claims", __func__),
                                  REJECT_INVALID, "bad-mineable-coinbase");
             }
@@ -3049,7 +3140,7 @@ static bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockInd
 
             if (assetContext.fAssetsDeployed) {
                 std::vector<std::pair<std::string, uint256>> vReissueAssets;
-                if (!Consensus::CheckTxAssets(tx, state, view, assetsCache, false, vReissueAssets, transferOverflowActive, false, &setMessages, block.nTime, &myNullAssetData, &assetContext, AreAssetAuthDeployedAt(pindex->pprev))) {
+                if (!Consensus::CheckTxAssets(tx, state, view, assetsCache, false, vReissueAssets, transferOverflowActive, false, &setMessages, block.nTime, &myNullAssetData, &assetContext, AreAssetAuthDeployedAt(pindex->pprev), fMineableCtx ? &mineableLayer : nullptr)) {
                     state.SetFailedTransaction(tx.GetHash());
                     return error("%s: Consensus::CheckTxAssets: %s, %s", __func__, tx.GetHash().ToString(),
                                  FormatStateMessage(state));
@@ -3248,10 +3339,11 @@ static bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockInd
 
         UpdateCoins(tx, view, i == 0 ? undoDummy : blockundo.vtxundo.back(), pindex->nHeight, block.GetHash(), assetsCache, undoAssetData, &assetContext);
 
-        if (i == 0 && IsMineableAssetsDeployed() && pmineabledb && assetsCache) {
-            if (!ApplyMineableCoinbaseClaims(tx, pindex->nHeight, assetsCache, *pmineabledb)) {
-                return state.DoS(100, error("%s: failed to apply mineable coinbase claims", __func__),
-                                 REJECT_INVALID, "bad-mineable-apply");
+        if (fMineableCtx) {
+            std::string strMineableReason;
+            if (!ApplyMineableTxEffects(tx, pindex->nHeight, block.GetHash(), assetsCache, mineableLayer, strMineableReason)) {
+                return state.DoS(100, error("%s: failed to apply mineable effects of %s", __func__, txhash.ToString()),
+                                 REJECT_INVALID, strMineableReason);
             }
         }
 
@@ -3286,6 +3378,11 @@ static bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockInd
 
     if (fJustCheck)
         return true;
+
+    /** RVN START */
+    if (fMineableCtx && !CommitMineableBlockLayer(mineableLayer, pindex->GetBlockHash()))
+        return AbortNode(state, "Failed to commit mineable schedules");
+    /** RVN END */
 
     // Write undo information to disk
     if (pindex->GetUndoPos().IsNull() || !pindex->IsValid(BLOCK_VALID_SCRIPTS))
@@ -3540,6 +3637,10 @@ bool static FlushStateToDisk(const CChainParams& chainparams, CValidationState &
             if (currentActiveAssetCache && !currentActiveAssetCache->DumpCacheToDatabase())
                 return AbortNode(state, "Failed to write to asset database");
 
+            // Mineable schedules and their undo records follow the asset state.
+            if (pmineablecache && !pmineablecache->Flush())
+                return AbortNode(state, "Failed to write to mineable asset database");
+
             // Write the reissue mempool data to database
             if (passetsdb)
                 passetsdb->WriteReissuedMempoolState();
@@ -3713,15 +3814,19 @@ bool static DisconnectTip(CValidationState& state, const CChainParams& chainpara
     {
         CCoinsViewCache view(pcoinsTip);
         CAssetsCache assetCache;
+        CMineableAssetsCache mineableCache(pmineablecache);
 
         assert(view.GetBestBlock() == pindexDelete->GetBlockHash());
-        if (DisconnectBlock(block, pindexDelete, view, &assetCache) != DISCONNECT_OK)
+        if (DisconnectBlock(block, pindexDelete, view, &assetCache, false, true, pmineablecache ? &mineableCache : nullptr) != DISCONNECT_OK)
             return error("DisconnectTip(): DisconnectBlock %s failed", pindexDelete->GetBlockHash().ToString());
         bool flushed = view.Flush();
         assert(flushed);
 
         bool assetsFlushed = assetCache.Flush();
         assert(assetsFlushed);
+
+        bool mineableFlushed = !pmineablecache || mineableCache.Flush();
+        assert(mineableFlushed);
     }
     LogPrint(BCLog::BENCH, "- Disconnect block: %.2fms\n", (GetTimeMicros() - nStart) * MILLI);
     // Write the chain state to disk, if necessary.
@@ -3886,7 +3991,9 @@ bool static ConnectTip(CValidationState& state, const CChainParams& chainparams,
 
         int64_t nTimeConnectStart = GetTimeMicros();
 
-        bool rv = ConnectBlock(blockConnecting, state, pindexNew, view, chainparams, &assetCache);
+        CMineableAssetsCache mineableCache(pmineablecache);
+        bool rv = ConnectBlock(blockConnecting, state, pindexNew, view, chainparams, &assetCache, false, false,
+                               pmineablecache ? &mineableCache : nullptr);
         GetMainSignals().BlockChecked(blockConnecting, state);
         if (!rv) {
             if (state.IsInvalid())
@@ -3925,6 +4032,8 @@ bool static ConnectTip(CValidationState& state, const CChainParams& chainparams,
         nTimeAssetsFlush = GetTimeMicros();
         bool assetFlushed = assetCache.Flush();
         assert(assetFlushed);
+        bool mineableFlushed = !pmineablecache || mineableCache.Flush();
+        assert(mineableFlushed);
         int64_t nTimeAssetFlushFinished = GetTimeMicros(); nTimeAssetFlush += nTimeAssetFlushFinished - nTimeAssetsFlush;
         LogPrint(BCLog::BENCH, "  - Flush Assets: %.2fms [%.2fs (%.2fms/blk)]\n", (nTimeAssetFlushFinished - nTimeAssetsFlush) * MILLI, nTimeAssetFlush * MICRO, nTimeAssetFlush * MILLI / nBlocksTotal);
         /** RVN END */
@@ -5273,7 +5382,9 @@ bool TestBlockValidity(CValidationState& state, const CChainParams& chainparams,
         return error("%s: Consensus::CheckBlock: %s", __func__, FormatStateMessage(state));
     if (!ContextualCheckBlock(block, state, chainparams.GetConsensus(), pindexPrev, &assetCache))
         return error("%s: Consensus::ContextualCheckBlock: %s", __func__, FormatStateMessage(state));
-    if (!ConnectBlock(block, state, &indexDummy, viewNew, chainparams, &assetCache, true)) /** RVN START */ /*Add asset to function */ /** RVN END*/
+    CMineableAssetsCache mineableCache(pmineablecache);
+    if (!ConnectBlock(block, state, &indexDummy, viewNew, chainparams, &assetCache, true, false,
+                      pmineablecache ? &mineableCache : nullptr)) /** RVN START */ /*Add asset to function */ /** RVN END*/
         return error("%s: Consensus::ConnectBlock: %s", __func__, FormatStateMessage(state));
     assert(state.IsValid());
 
@@ -5744,6 +5855,8 @@ bool CVerifyDB::VerifyDB(const CChainParams& chainparams, CCoinsView *coinsview,
 
     auto currentActiveAssetCache = GetCurrentAssetCache();
     CAssetsCache assetCache(*currentActiveAssetCache);
+    // Throwaway mineable layer: VerifyDB never writes the schedules.
+    CMineableAssetsCache verifyMineable(pmineablecache);
     assetCache.SetVerifyDBHistoricalReplay(true);
     LogPrintf("[0%%]...");
     for (CBlockIndex* pindex = chainActive.Tip(); pindex && pindex->pprev; pindex = pindex->pprev)
@@ -5789,7 +5902,8 @@ bool CVerifyDB::VerifyDB(const CChainParams& chainparams, CCoinsView *coinsview,
         // check level 3: check for inconsistencies during memory-only disconnect of tip blocks
         if (nCheckLevel >= 3 && pindex == pindexState && (coins.DynamicMemoryUsage() + pcoinsTip->DynamicMemoryUsage()) <= nCoinCacheUsage) {
             assert(coins.GetBestBlock() == pindex->GetBlockHash());
-            DisconnectResult res = DisconnectBlock(block, pindex, coins, &assetCache, true, false);
+            DisconnectResult res = DisconnectBlock(block, pindex, coins, &assetCache, true, false,
+                                                   pmineablecache ? &verifyMineable : nullptr);
             if (res == DISCONNECT_FAILED) {
                 return error("VerifyDB(): *** irrecoverable inconsistency in block data at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
             }
@@ -5819,7 +5933,8 @@ bool CVerifyDB::VerifyDB(const CChainParams& chainparams, CCoinsView *coinsview,
                 return error("VerifyDB(): *** ReadBlockFromDisk failed at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
             CAssetsCache blockAssets;
             blockAssets.SetVerifyDBPreBlockCache(&assetCache);
-            if (!ConnectBlock(block, state, pindex, coins, chainparams, &blockAssets, false, true))
+            if (!ConnectBlock(block, state, pindex, coins, chainparams, &blockAssets, false, true,
+                              pmineablecache ? &verifyMineable : nullptr))
                 return error("VerifyDB(): *** found unconnectable block at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
             if (!blockAssets.Flush())
                 return error("VerifyDB(): *** failed to merge historical asset state at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
@@ -5833,7 +5948,8 @@ bool CVerifyDB::VerifyDB(const CChainParams& chainparams, CCoinsView *coinsview,
 }
 
 /** Apply the effects of a block on the utxo cache, ignoring that it may already have been applied. */
-static bool RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& inputs, const CChainParams& params, CAssetsCache* assetsCache = nullptr)
+static bool RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& inputs, const CChainParams& params, CAssetsCache* assetsCache = nullptr,
+                             CMineableAssetsView* mineableView = nullptr)
 {
     // TODO: merge with ConnectBlock
     const TxAssetDeploymentContext assetContext = GetTxAssetDeploymentContextLocked(pindex->pprev, params.GetConsensus());
@@ -5841,6 +5957,11 @@ static bool RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& inputs,
     if (!ReadBlockFromDisk(block, pindex, params.GetConsensus())) {
         return error("ReplayBlock(): ReadBlockFromDisk failed at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
     }
+
+    CMineableAssetsCache mineableLayer(mineableView);
+    const bool fMineable = mineableView && assetsCache && assetContext.fMineableAssetsDeployed;
+    if (fMineable && !ProcessMineableMaturityAtHeight(pindex->nHeight, mineableLayer))
+        return error("ReplayBlock(): failed to process mineable maturity at %d", pindex->nHeight);
 
     for (const CTransactionRef& tx : block.vtx) {
         if (!tx->IsCoinBase()) {
@@ -5851,7 +5972,14 @@ static bool RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& inputs,
         // Pass check = true as every addition may be an overwrite.
         std::pair<std::string, CBlockAssetUndo> undoAssetData = std::make_pair("", CBlockAssetUndo());
         AddCoins(inputs, *tx, pindex->nHeight, pindex->GetBlockHash(), true, assetsCache, &undoAssetData, &assetContext);
+        if (fMineable) {
+            std::string strMineableReason;
+            if (!ApplyMineableTxEffects(*tx, pindex->nHeight, pindex->GetBlockHash(), assetsCache, mineableLayer, strMineableReason))
+                return error("ReplayBlock(): %s at %d", strMineableReason, pindex->nHeight);
+        }
     }
+    if (fMineable && !CommitMineableBlockLayer(mineableLayer, pindex->GetBlockHash()))
+        return error("ReplayBlock(): failed to commit mineable schedules at %d", pindex->nHeight);
     return true;
 }
 
@@ -5862,6 +5990,8 @@ bool ReplayBlocks(const CChainParams& params, CCoinsView* view)
     CCoinsViewCache cache(view);
     auto currentActiveAssetCache = GetCurrentAssetCache();
     CAssetsCache assetsCache(*currentActiveAssetCache);
+    CMineableAssetsCache mineableCache(pmineablecache);
+    CMineableAssetsView* mineableView = pmineablecache ? &mineableCache : nullptr;
 
     std::vector<uint256> hashHeads = view->GetHeadBlocks();
     if (hashHeads.empty()) return true; // We're already in a consistent state.
@@ -5896,7 +6026,7 @@ bool ReplayBlocks(const CChainParams& params, CCoinsView* view)
                 return error("RollbackBlock(): ReadBlockFromDisk() failed at %d, hash=%s", pindexOld->nHeight, pindexOld->GetBlockHash().ToString());
             }
             LogPrintf("Rolling back %s (%i)\n", pindexOld->GetBlockHash().ToString(), pindexOld->nHeight);
-            DisconnectResult res = DisconnectBlock(block, pindexOld, cache, &assetsCache);
+            DisconnectResult res = DisconnectBlock(block, pindexOld, cache, &assetsCache, false, true, mineableView);
             if (res == DISCONNECT_FAILED) {
                 return error("RollbackBlock(): DisconnectBlock failed at %d, hash=%s", pindexOld->nHeight, pindexOld->GetBlockHash().ToString());
             }
@@ -5913,7 +6043,7 @@ bool ReplayBlocks(const CChainParams& params, CCoinsView* view)
     for (int nHeight = nForkHeight + 1; nHeight <= pindexNew->nHeight; ++nHeight) {
         const CBlockIndex* pindex = pindexNew->GetAncestor(nHeight);
         LogPrintf("Rolling forward %s (%i)\n", pindex->GetBlockHash().ToString(), nHeight);
-        if (!RollforwardBlock(pindex, cache, params, &assetsCache)) return false;
+        if (!RollforwardBlock(pindex, cache, params, &assetsCache, mineableView)) return false;
     }
 
     cache.SetBestBlock(pindexNew->GetBlockHash());
@@ -5921,6 +6051,8 @@ bool ReplayBlocks(const CChainParams& params, CCoinsView* view)
         return error("ReplayBlocks(): Failed to flush recovered coins");
     if (!assetsCache.Flush())
         return error("ReplayBlocks(): Failed to flush recovered assets");
+    if (mineableView && !mineableCache.Flush())
+        return error("ReplayBlocks(): Failed to flush recovered mineable schedules");
     uiInterface.ShowProgress("", 100, false);
     return true;
 }

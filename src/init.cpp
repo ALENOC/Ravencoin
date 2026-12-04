@@ -309,6 +309,8 @@ void PrepareShutdown()
         delete prestricteddb;
         prestricteddb = nullptr;
 
+        delete pmineablecache;
+        pmineablecache = nullptr;
         delete pmineabledb;
         pmineabledb = nullptr;
 
@@ -1580,6 +1582,7 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
                     delete passetsQualifierCache;
                     delete passetsRestrictionCache;
                     delete passetsGlobalRestrictionCache;
+                    delete pmineablecache;
                     delete pmineabledb;
 
                     //  Rewards
@@ -1605,6 +1608,7 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
                     // Restricted assets
                     prestricteddb = new CRestrictedDB(nBlockTreeDBCache, false, fReset || fReindexChainState);
                     pmineabledb = new CMineableAssetsDB(nBlockTreeDBCache, false, fReset || fReindexChainState);
+                    pmineablecache = new CMineableAssetsCache(pmineabledb);
                     passetsVerifierCache = new CLRUCache<std::string, CNullAssetTxVerifierString>(
                             MAX_CACHE_ASSETS_SIZE);
                     passetsQualifierCache = new CLRUCache<std::string, int8_t>(MAX_CACHE_ASSETS_SIZE);

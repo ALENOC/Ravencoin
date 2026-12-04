@@ -14,6 +14,7 @@
 #include <string>
 
 class CMineableAssetsDB;
+class CMineableAssetsView;
 
 #define MINEABLE_CHAR '&'
 #define MIN_MINEABLE_ISSUANCE_COST (500 * COIN)
@@ -45,6 +46,13 @@ public:
     bool fAllowExtension;
     /** Hard cap on total mineable qty (>= nTotalQty). No mint beyond this. */
     CAmount nMaxTotalQty;
+    /**
+     * Destination of the fund share. Set from the issuemineable script and
+     * updated by reissuemineable, both of which must move the root owner
+     * token, so the owner chooses it and every node derives it from the
+     * chain alone (no address index).
+     */
+    std::string strFundAddress;
 
     CMineableSchedule();
 
@@ -74,6 +82,7 @@ public:
         READWRITE(fActive);
         READWRITE(fAllowExtension);
         READWRITE(nMaxTotalQty);
+        READWRITE(strFundAddress);
     }
 
     int GetTotalPeriods() const;
@@ -166,31 +175,33 @@ bool IsNthBlockExtensionCompatible(int oldNth, int newNth);
 CAmount CalculateMineableExtensionCost(const CMineableSchedule& schedule, CAmount nAddQty, int nNewNthBlock);
 
 bool CheckIssueMineable(const CIssueMineable& issue, std::string& strError);
-bool ContextualCheckIssueMineable(CAssetsCache* assetCache, const CIssueMineable& issue,
+bool ContextualCheckIssueMineable(CAssetsCache* assetCache, CMineableAssetsView* view, const CIssueMineable& issue,
                                   const std::string& address, int nHeight, std::string& strError);
+/** Burn and schedule checks of a reissuemineable transaction against the current schedule. */
+bool ContextualCheckReissueMineableTx(const CTransaction& tx, CMineableAssetsView& db, std::string& strError);
 
 bool IssueMineableFromScript(const CScript& script, CIssueMineable& issue, std::string& address);
 bool IssueMineableFromTransaction(const CTransaction& tx, CIssueMineable& issue, std::string& address);
 
 bool CheckReissueMineableSchedule(const CReissueMineableSchedule& reissue, std::string& strError);
-bool ContextualCheckReissueMineableSchedule(CAssetsCache* assetCache, CMineableAssetsDB& db,
+bool ContextualCheckReissueMineableSchedule(CAssetsCache* assetCache, CMineableAssetsView& db,
                                             const CReissueMineableSchedule& reissue,
                                             const std::string& address, std::string& strError);
 bool ReissueMineableFromScript(const CScript& script, CReissueMineableSchedule& reissue, std::string& address);
 bool ReissueMineableFromTransaction(const CTransaction& tx, CReissueMineableSchedule& reissue, std::string& address);
 bool ApplyScheduleExtension(CMineableSchedule& schedule, CAmount nAddQty, int nNewNthBlock, std::string& strError);
-bool ExtendMineableScheduleFromTx(const CTransaction& tx, int nHeight, CMineableAssetsDB& db);
+bool ExtendMineableScheduleFromTx(const CTransaction& tx, int nHeight, CMineableAssetsView& db);
 
 bool IsMineableCoinbaseAssetOutput(const CTxOut& out, CAssetTransfer& transfer, std::string& address);
 
-bool ProcessMineableMaturityAtHeight(int nHeight, CMineableAssetsDB& db);
+bool ProcessMineableMaturityAtHeight(int nHeight, CMineableAssetsView& db);
 bool ValidateMineableCoinbaseClaims(const CTransaction& coinbase, int nHeight,
-                                    CAssetsCache* assetCache, CMineableAssetsDB& db,
+                                    CAssetsCache* assetCache, CMineableAssetsView& db,
                                     CValidationState& state);
 bool ApplyMineableCoinbaseClaims(const CTransaction& coinbase, int nHeight,
-                                 CAssetsCache* assetCache, CMineableAssetsDB& db);
+                                 CAssetsCache* assetCache, CMineableAssetsView& db);
 bool RegisterMineableScheduleFromTx(const CTransaction& tx, int nHeight, const uint256& blockHash,
-                                    CMineableAssetsDB& db, CAssetsCache* assetsCache);
+                                    CMineableAssetsView& db, CAssetsCache* assetsCache);
 
 struct CMineableAccrualInfo
 {
@@ -203,6 +214,6 @@ struct CMineableAccrualInfo
 };
 
 bool GetMineableAccrualForAsset(const std::string& assetName, int nHeight,
-                                CMineableAssetsDB& db, CMineableAccrualInfo& info);
+                                CMineableAssetsView& db, CMineableAccrualInfo& info);
 
 #endif // RAVENCOIN_MINEABLE_H
